@@ -183,8 +183,11 @@ void plat_frame_done(long frame)
              * picture) as its guess; after 16 passes not drawn, one is drawn all the same */
             else if (undrawn_run < 16) {
                 int kind = obj_chip && obj_scene();
-                ULONG est = 0;
-                for (int i = 0; i < 8; i++) if (draw_hist[kind][i] > est) est = draw_hist[kind][i];
+                ULONG est = 0, top = 0;                   /* (the second worst: one picture out of the way, a window's move, does not hold the next eight back) */
+                for (int i = 0; i < 8; i++) {
+                    ULONG v = draw_hist[kind][i];
+                    if (v > top) { est = top; top = v; } else if (v > est) est = v;
+                }
                 if (clock_now() + (est + T - 1) / T > next_due + 2) drawn = 0;
             }
         }

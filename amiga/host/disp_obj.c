@@ -980,6 +980,18 @@ int obj_pending(void)
         uint64_t m = rk_stale[(r0 + j) & 31] & vis;
         n += __builtin_popcount((uint32_t)m) + __builtin_popcount((uint32_t)(m >> 32));
     }
+    /* and plane A's cells whose entry is not the one drawn (written by the game, or the window moved) */
+    if (disp.plane_dirty[0] || disp.plane_dirty[2] || disp.layout_dirty) {
+        int all = disp.layout_dirty;
+        for (int cy = 0; cy < SH / 8; cy++) {
+            int w0, w1;
+            window_span(cy * 8, &w0, &w1);
+            for (int cx = 0; cx < SW; cx++) {
+                int win = cx * 8 >= w0 && cx * 8 < w1, i = win ? cy * disp.win_w + cx : cy * 64 + cx, k = win ? 2 : 0;
+                if ((all || (disp.cell_dirty[k][i >> 3] >> (i & 7) & 1)) && disp.cell[k][i] != a_ent[cy][cx]) n++;
+            }
+        }
+    }
     return n;
 }
 void obj_background(int (*more)(void))
