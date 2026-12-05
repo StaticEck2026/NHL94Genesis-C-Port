@@ -10,6 +10,8 @@ enum { PAD_UP = 0x01, PAD_DOWN = 0x02, PAD_LEFT = 0x04, PAD_RIGHT = 0x08, PAD_B 
 
 void input_start(void);                   /* with the machine taken: the keyboard's interrupt on, the ports set up */
 void input_stop(void);                    /* before the machine is given back */
+void input_suspend(void);                 /* stopped for a disk read in the game, if it ran ... */
+void input_resume(void);                  /* ... and started again */
 uint16_t input_pad(int pad);              /* pad 0 to 3: what the controllers assigned to it hold now */
 int input_quit(void);                     /* Esc was pressed */
 extern uint8_t input_cd32[2];             /* a CD32 pad was seen in port 1 / port 2 */

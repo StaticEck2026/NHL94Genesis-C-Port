@@ -268,6 +268,57 @@ ULONG screen_lines(void)
     return r;
 }
 
+/* the machine lent back to the OS for a while (a segment of the cartridge read from the disk, amiga/host/
+ * verify.c): the blits finished by the caller; the OS's interrupts, DMA and copper again, the screen
+ * blank (no view loaded), the blitter given up. screen_resume takes it all again as screen_open did,
+ * the copper list last presented shown */
+static UWORD our_intena, our_dmacon;
+void screen_suspend(void)
+{
+    if (!taken) return;
+    our_intena = CREG(INTENAR) & 0x7FFF;
+    our_dmacon = CREG(DMACONR) & 0x07FF;
+    CREG(INTENA) = 0x7FFF;
+    CREG(DMACON) = 0x7FFF;
+    CREG(INTREQ) = 0x7FFF;
+    CREG(INTREQ) = 0x7FFF;
+    *(void *volatile *)(saved.vbr + 0x6C) = saved.l3;
+    CREG(BEAMCON0) = (GFX_DISPLAYFLAGS(GfxBase) & DISPLAY_PAL) ? 0x0020 : 0x0000;
+    CREGL(COP1LC) = (ULONG)GFX_COPINIT(GfxBase);
+    CREG(COPJMP1) = 0;
+    CREG(ADKCON) = 0x7FFF;
+    CREG(ADKCON) = (UWORD)(DMAF_SETCLR | saved.adkcon);
+    CREG(DMACON) = (UWORD)(DMAF_SETCLR | saved.dmacon);
+    CREG(INTENA) = (UWORD)(INTF_SETCLR | saved.intena);
+    CALL(GfxBase, LVO_DisownBlitter);
+    CALL(SysBase, LVO_Permit);
+}
+void screen_resume(void)
+{
+    if (!taken) return;
+    CALL(GfxBase, LVO_OwnBlitter);
+    blit_regs_lost();
+    CALL(GfxBase, LVO_WaitBlit);
+    CALL(SysBase, LVO_Forbid);
+    saved.intena = CREG(INTENAR);                          /* (the OS's, as it left them) */
+    saved.dmacon = CREG(DMACONR);
+    saved.adkcon = CREG(ADKCONR);
+    CREG(INTENA) = 0x7FFF;
+    CREG(INTREQ) = 0x7FFF;
+    CREG(INTREQ) = 0x7FFF;
+    CREG(DMACON) = 0x7FFF;
+    *(void *volatile *)(saved.vbr + 0x6C) = (void *)show_handler;
+    CREG(BEAMCON0) = screen_pal ? 0x0020 : 0x0000;
+    CREG(FMODE) = 0;
+    CREG(BPLCON3) = 0x0C00;
+    CREG(BPLCON4) = 0x0011;
+    for (int i = 0; i < 16; i++) CREG(SPR0PTH + 2 * i) = 0;
+    CREGL(COP1LC) = (ULONG)cop[cop_next ^ 1];           /* (the list last presented) */
+    CREG(COPJMP1) = 0;
+    CREG(DMACON) = (UWORD)(DMAF_SETCLR | our_dmacon);
+    CREG(INTENA) = (UWORD)(INTF_SETCLR | our_intena);
+}
+
 void screen_close(void)
 {
     if (taken) {

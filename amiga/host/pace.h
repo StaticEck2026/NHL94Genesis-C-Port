@@ -12,6 +12,8 @@ extern volatile ULONG pace_count;                         /* Genesis vblanks sin
 int pace_claim(void *sysbase);                            /* 0: the timer is someone else's (the pacing is the beam's then) */
 void pace_start(ULONG eclock_hz, int pal);
 void pace_stop(void);
+void pace_suspend(void);                                  /* stopped while the OS has the machine (a disk read), the count kept ... */
+void pace_resume(void);                                   /* ... and started again */
 void pace_release(void);
 
 /* the beam against the timer, over n vblanks (the machine taken, pace_start done): the vblank rate in

@@ -12,3 +12,6 @@ void libc_write(const char *s);
 void *libc_load(const char *path, ULONG *size);
 int libc_save(const char *path, const void *data, ULONG size);
 LONG libc_read_into(const char *path, void *buf, ULONG max);
+ULONG libc_open(const char *path);
+void libc_close(ULONG fh);
+int libc_read_at(ULONG fh, ULONG at, void *buf, ULONG n);

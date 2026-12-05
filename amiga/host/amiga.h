@@ -103,6 +103,9 @@ enum { D0, D1, D2, D3, A0, A1, A2, A3 };
 #define LVO_Read   (-42)
 #define LVO_Write  (-48)
 #define LVO_Output (-60)
+#define LVO_Seek   (-66)
+#define LVO_DeleteFile (-72)
+#define OFFSET_BEGINNING (-1)
 #define MODE_NEWFILE 1006
 
 /* custom chips ($DFF000) */

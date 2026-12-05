@@ -59,5 +59,19 @@ bucket has room (172 + 75 + 67 + the art beyond 256 KB = ~370 KB of 512): the ov
 4. The corkscrew scene: screen-sized buffers and clean background, FMODE 3, 8-byte aligned, the copper
    split wrapping the pointers (Bitplanes and BOBs: 640 KB -> 182 KB). The largest change.
 5. The cartridge in banks: menus and match, loaded at the change, compressed, decrunched in place.
+   Done as segments instead of two banks (5b): `amiga/tools/mksegs.py` cuts the cartridge into 64
+   segments of about 16 KB where the game's objects start (the asm rebuild's symbols; the players'
+   frames, read by address only, every 16 KB at a tile). The one-disk build carries them as `nhl94.seg`,
+   each deflated on its own (577 KB); `NHL94VFY` reads a segment from the disk the first time a block of
+   it is read (the machine lent back to the OS for the read), all of them at the start when there is
+   Fast RAM. Short of memory, segments are let go of at a pass's end and freed when room is needed.
+   Checked on the host: `HALCHECK_SEGS=right|left` (each segment between pages with no access) and
+   `HALCHECK_SEGS_DROP=1` (every segment unreadable at each frame's end, readable again through rom_ptr):
+   the seven golden runs identical, so no pointer walks out of a segment or is kept across a pass. One
+   wrong use was found and fixed in src/penalty.c (an address made from a pointer minus the cartridge's
+   start). The power-on checksum is not run on the Amiga (hot.c: the cartridge was checked when loaded).
+   Emulated stock A1200 (2 MB Chip, no Fast RAM), the one-disk build: the game starts and plays its
+   intro, title and menus (it could not start before); the scrolled scene does not fit yet (every
+   picture composed), the next step.
 6. Code: -Os for the cold paths, measured against the speed it costs.
 7. Then speed again, on both machines.

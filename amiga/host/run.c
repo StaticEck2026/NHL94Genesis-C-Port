@@ -1,7 +1,8 @@
 /* NHL94RUN: the one-disk build's launcher (amiga/tools/mkonedisk.sh). That disk carries the program and
- * the asset pack deflated (NHL94VFY.z, nhl94.pak.z: "NHLZ", the length unpacked, then a raw deflate
- * stream); this unpacks them into RAM: (where NHL94VFY then runs, and finds the pack), with the save and
- * the host menu's settings. NHL94RUN SAVE puts those two, and the log, back on the disk after the game. A private
+ * the program deflated (NHL94VFY.z: "NHLZ", the length unpacked, then a raw deflate stream) and the
+ * cartridge's segment file (nhl94.seg, read by NHL94VFY from the disk as the game needs it: amiga/notes/
+ * chip_budget.md step 5b); this unpacks the program into RAM: (where it runs; NHL94VFY UNLOAD deletes
+ * that copy once loaded), with the save and the host menu's settings. NHL94RUN SAVE puts those two, and the log, back on the disk after the game. A private
  * disk, as the pack is: made from the user's own dump, never published. */
 #include <stdlib.h>
 #include <string.h>
@@ -46,8 +47,8 @@ LONG amiga_main(const char *args, LONG arglen)
         copy("RAM:NHL94VFY.log", "PROGDIR:NHL94VFY.log");   /* (and the log: what happened, on the disk) */
         return 0;
     }
-    libc_write("NHL94RUN: unpacking the game and its assets into RAM: ...\n");
-    if (!unpack("PROGDIR:NHL94VFY.z", "RAM:NHL94VFY") || !unpack("PROGDIR:nhl94.pak.z", "RAM:nhl94.pak")) return 20;
+    libc_write("NHL94RUN: unpacking the game into RAM: ...\n");
+    if (!unpack("PROGDIR:NHL94VFY.z", "RAM:NHL94VFY")) return 20;
     copy("PROGDIR:NHL94.sav", "RAM:NHL94.sav");
     copy("PROGDIR:NHL94.prefs", "RAM:NHL94.prefs");
     libc_write("NHL94RUN: done\n");

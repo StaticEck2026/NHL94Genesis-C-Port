@@ -64,7 +64,7 @@ void disp_vsram(int i, uint16_t v);
 void disp_vram_byte(uint16_t a, uint8_t b);
 void disp_vram_word(uint16_t a, uint16_t w);
 void disp_vram_long(uint16_t a, uint32_t v);
-void disp_vram_block(uint16_t a, const uint8_t *src, uint32_t words);
+void disp_vram_block(uint16_t a, const uint8_t *src, uint32_t words, uint32_t from);   /* (from: src's cartridge address, ~0u if not the cartridge's) */
 uint32_t disp_tile_src(unsigned t);                       /* a VRAM tile's source: the cartridge offset + 1 of the tile uploaded there, 0 if written otherwise since */
 const uint32_t *disp_cart_tile(uint32_t off, uint32_t tmp[8]);   /* a cartridge tile's planar rows (the tile cache's, or made into tmp) */
 void disp_sprite_art(const uint32_t *tiles, const uint16_t *tile_word);   /* the sprite table's entries' art as the game noted it (hal_core.c), kept in disp.art_* */

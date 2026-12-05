@@ -32,6 +32,11 @@ static volatile uint8_t keys[128];                       /* held, by raw key cod
 static void *saved_l2;
 static ULONG vbr;
 static UBYTE saved_ddra, saved_ddrb, saved_ciabddra, saved_icr_mask, saved_led;
+static void *ciaa_res;                                    /* (ciaa.resource: the CIA-A interrupts the OS had enabled, given back by input_stop) */
+static UWORD os_icr;
+static int active;
+#define LVO_OpenResource (-498)
+#define LVO_AbleICR (-18)
 void input_l2(void);                                      /* (input_asm in start.S's style: below, as a C function called by the stub) */
 void l2_handler(void);
 
@@ -56,6 +61,10 @@ void input_l2(void)
 
 void input_start(void)
 {
+    void *sys = *(void **)4;
+    if (!ciaa_res) ciaa_res = (void *)CALL(sys, LVO_OpenResource, REG(A1, "ciaa.resource"));
+    os_icr = ciaa_res ? (UWORD)CALL(ciaa_res, LVO_AbleICR, REG(D0, 0)) : 0;   /* (0: none changed, the mask enabled returned) */
+    active = 1;
     for (int i = 0; i < 128; i++) keys[i] = 0;
     vbr = get_vbr();
     void *volatile *vec = (void *volatile *)(vbr + 0x68);
@@ -89,8 +98,15 @@ void input_stop(void)
         CIAB_DDRA = saved_ciabddra;
         CIAA_PRA_LED = (UBYTE)((CIAA_PRA_LED & ~0x02) | saved_led);
         saved_icr_mask = 0;
+        if (ciaa_res && os_icr) CALL(ciaa_res, LVO_AbleICR, REG(D0, 0x80 | os_icr));   /* (its timers again: timer.device, which the disk waits on) */
     }
+    active = 0;
 }
+
+/* around a disk read in the game (amiga/host/verify.c's segments): stopped, and started again if it ran */
+static int was_active;
+void input_suspend(void) { was_active = active; if (active) input_stop(); }
+void input_resume(void) { if (was_active) input_start(); }
 
 /* a 9-pin joystick's directions from its JOYxDAT word */
 static uint16_t stick(UWORD j)

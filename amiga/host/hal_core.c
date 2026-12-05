@@ -109,7 +109,7 @@ static void dma_end(void)
 static const uint8_t *dma_source(uint32_t a, uint32_t *bytes_left)
 {
     a &= 0xFFFFFF;
-    if (a < ROM_SIZE) { *bytes_left = ROM_SIZE - a; return rom_ptr(a); }
+    if (a < ROM_SIZE) { const uint8_t *p = rom_ptr(a); *bytes_left = rom_contig(a); return p; }   /* (to its segment's end: amiga/tools/mem_be.py) */
 #if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
     if (a >= 0xFF0000) { *bytes_left = 0x1000000 - a; return (const uint8_t *)&g + (a & 0xFFFF); }
 #endif
@@ -147,7 +147,8 @@ static void dma_68k(void)
             if (words > avail / 2) words = avail / 2;
             if (words > (0x10000u - core.addr) / 2) words = (0x10000u - core.addr) / 2;   /* (VRAM wraps) */
             if (words) {
-                plat_vram_block(core.addr, p, words);
+                uint32_t from = (bank | src) & 0xFFFFFF;
+                plat_vram_block(core.addr, p, words, from < ROM_SIZE ? from : ~0u);
                 for (uint32_t k = words > 4 ? words - 4 : 0; k < words; k++)            /* (the FIFO's last words) */
                     hist_word((uint16_t)(p[2 * k] << 8 | p[2 * k + 1]));
                 core.addr = (uint16_t)(core.addr + 2 * words);

@@ -8,11 +8,17 @@
  * nibble at a time. A rink load sends about 25,000 words through it; the original's C reads the
  * table by 68000 address for every nibble, which took 57% of that pass's time on the 68020 (measured,
  * emulated: NHL94VFY name_entry PROFILE 1227 1227). Here the table is expanded once into a 256-entry
- * byte map, and the tiles are read through a pointer where they lie in one piece. */
+ * byte map, and the tiles are read through a pointer where they lie in one piece.
+ *
+ * ValidationRoutine (src/checksum.c, checksum94.asm): the power-on sum of every cartridge long. On the
+ * Amiga the cartridge was checked whole when it was loaded (the dump's CRC32, or the asset pack's and the
+ * segment file's, made from the dump and checked when made), and the sum of the one cartridge accepted is
+ * right; the original would read all 1 MB, which the segments are there not to keep (amiga/notes/
+ * chip_budget.md step 5b). It changes no RAM and makes no request when the sum is right: nothing to do. */
 #include "game.h"
 #include "hal.h"
 #include "mem.h"
-#include "rom.h"
+#include "cart.h"
 
 void remap(uint32_t src, uint32_t table, uint16_t words, uint16_t vram)
 {
@@ -27,8 +33,10 @@ void remap(uint32_t src, uint32_t table, uint16_t words, uint16_t vram)
     for (int b = 0; b < 256; b++) map[b] = (uint8_t)(nib[b >> 4] << 4 | nib[b & 0xF]);
     uint32_t count = words ? words : 0x10000, x = src & 0xFFFFFF;   /* (do { } while (--words): 0 is 65,536) */
     const uint8_t *p = 0;
-    if (x < ROM_SIZE && 2 * count <= ROM_SIZE - x) p = rom_cart + x;
-    else if (x >= 0xE00000 && 2 * count <= 0x10000 - (x & 0xFFFF)) p = (const uint8_t *)&g + (x & 0xFFFF);
+    if (x < ROM_SIZE) {
+        p = rom_ptr(x);
+        if (2 * count > rom_contig(x)) p = 0;             /* (the run in one buffer: amiga/tools/mem_be.py's segments) */
+    } else if (x >= 0xE00000 && 2 * count <= 0x10000 - (x & 0xFFFF)) p = (const uint8_t *)&g + (x & 0xFFFF);
     if (p) {
         do { vdp_data((uint16_t)(map[p[0]] << 8 | map[p[1]])); p += 2; } while (--count);
     } else {                                              /* (across the end of the cartridge or of RAM: by address) */
@@ -36,3 +44,5 @@ void remap(uint32_t src, uint32_t table, uint16_t words, uint16_t vram)
     }
     g.disflags = saved;
 }
+
+void ValidationRoutine(void) { }

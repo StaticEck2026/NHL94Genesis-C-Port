@@ -22,6 +22,8 @@ extern volatile int screen_pending;                          /* a list prepared 
 void screen_wait_vblank(void);            /* until the next vertical blank begins */
 ULONG screen_lines(void);                 /* raster lines since screen_open: the time base while the machine is taken */
 int screen_frame_lines(void);             /* lines a frame of this beam */
+void screen_suspend(void);               /* the machine lent back to the OS (DOS reads), the blits done; the screen blank */
+void screen_resume(void);                /* taken again, the last list shown */
 void screen_close(void);
 /* a block in Chip RAM a debugger or an emulator's memory dump can find: "NHL94DBG", then the pass
  * (screen_dbg[2]), the program counter at the last vertical blank ([3]), the vblanks ([4]), and a mark

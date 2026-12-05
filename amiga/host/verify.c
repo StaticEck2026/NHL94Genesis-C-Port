@@ -37,6 +37,8 @@
 #include "input.h"
 #include "pace.h"
 #include "hostmenu.h"
+#include "inflate.h"
+#include "romseg_gen.h"
 
 const char nhl94vfy_vertag[] __attribute__((used)) = "\0$VER: NHL94VFY " NHL94AGA_VERSION " (" NHL94AGA_DATE ") " NHL94AGA_COMMIT;
 
@@ -67,6 +69,7 @@ struct result { long frames, bad, first_bad, max_us, max_frame, first_us, over90
 struct keep {
     void *sys, *dos, *timer;
     const uint8_t *rom;
+    struct segs *segs;                          /* the cartridge read from its segment file instead (rom NULL) */
     const uint8_t *tiles; uint32_t tiles_len;   /* the asset pack's TILE chunk, if loaded (pack.h) */
     const int8_t *waves;                        /* its WAVE chunk */
     char *data_snap;
@@ -136,13 +139,149 @@ static ULONG due_first, ideal_ticks;                    /* (SKIP: the clock at t
 static uint32_t obj_lines(void) { return (uint32_t)screen_lines(); }   /* (disp_obj.c's clock: raster lines) */
 static inline ULONG clock_now(void) { return paced ? pace_count : vb_count; }
 #define OBJ_HEAVY 96                                      /* (the rink's cells on the screen a picture may wait on: about one cell row and a half) */
-/* the cartridge by pages (amiga/tools/mem_be.py's rom_ptr): where each 4 KB page is kept. A page not kept
- * is a stop for now (step 5a keeps them all); the banks of step 5b load it */
-const uint8_t *rom_page[ROM_SIZE / 4096];
-const uint8_t *rom_page_in(uint32_t page)
+/* the cartridge in segments (amiga/tools/mem_be.py's rom_ptr, amiga/tools/mksegs.py's cuts): where each
+ * 256-byte block is kept, and how many blocks after it lie in the same buffer. From a dump or the asset
+ * pack the whole cartridge is one block, every block kept. From the segment file (nhl94.seg, made with
+ * the one-disk build: each segment deflated on its own) a segment is read from the disk when a block of
+ * it is first read (rom_blk_in), the machine lent back to the OS for that; with Fast RAM all of them at
+ * the start. Short of memory, the segments are let go of at a pass's end (their blocks not kept: the
+ * next read keeps them again) and those not read again are freed when room is needed. amiga/tools/
+ * halcheck.sh HALCHECK_SEGS_DROP checks that the game keeps no pointer into one across a pass */
+const uint8_t *rom_blk[ROM_SIZE >> 8];
+uint8_t rom_blk_run[ROM_SIZE >> 8];
+struct segs {
+    ULONG fh;                                   /* the segment file, kept open */
+    uint32_t off[ROM_SEGS], clen[ROM_SEGS];     /* each segment's deflated stream in it */
+    uint8_t *buf[ROM_SEGS];                     /* kept, or NULL */
+    uint8_t mapped[ROM_SEGS];                   /* its blocks in rom_blk */
+    ULONG used[ROM_SEGS], epoch;                /* the let-go round it was last read in */
+    ULONG resident, loads, freed, peak;
+    int lean;                                   /* no Fast RAM: let go of at a pass's end when memory is short */
+};
+static inline uint32_t seg_lo(int i) { return rom_seg_at[i] & ~255u; }
+static inline uint32_t seg_hi(int i) { return (rom_seg_at[i + 1] + 255u) & ~255u; }
+static inline uint32_t seg_len(int i) { uint32_t h = seg_hi(i); return h - seg_lo(i) + (h < ROM_SIZE ? 4u : 0u); }   /* (4 bytes more: a word or long read at its end) */
+static int seg_of(uint32_t blk)                          /* (a block cut through belongs to the later segment) */
 {
-    logf_("ROM: page $%05lx read but not kept\n", (unsigned long)(page * 4096));
-    rom_bad_address(page * 4096);
+    int lo = 0, hi = ROM_SEGS - 1;
+    while (lo < hi) { int m = (lo + hi + 1) / 2; if (seg_lo(m) <= blk << 8) lo = m; else hi = m - 1; }
+    return lo;
+}
+static void seg_map(int i)
+{
+    struct segs *S = K->segs;
+    uint32_t lo = seg_lo(i), hi = seg_hi(i), end = i + 1 < ROM_SEGS ? seg_lo(i + 1) : ROM_SIZE;
+    for (uint32_t k = lo; k < end; k += 256) {
+        uint32_t run = (hi - k) / 256 - 1;
+        rom_blk[k >> 8] = S->buf[i] + (k - lo);
+        rom_blk_run[k >> 8] = (uint8_t)(run > 255 ? 255 : run);
+    }
+    S->mapped[i] = 1;
+    S->used[i] = S->epoch;
+}
+static void *seg_alloc(ULONG n)                          /* (room made by freeing segments let go of and not read since) */
+{
+    struct segs *S = K->segs;
+    void *p;
+    while (!(p = malloc(n))) {
+        int v = -1;
+        for (int i = 0; i < ROM_SEGS; i++) if (S->buf[i] && !S->mapped[i] && (v < 0 || S->used[i] < S->used[v])) v = i;
+        if (v < 0) return NULL;
+        free(S->buf[v]);
+        S->buf[v] = NULL;
+        S->resident -= seg_len(v);
+        S->freed++;
+    }
+    return p;
+}
+static int seg_load(int i)
+{
+    struct segs *S = K->segs;
+    uint32_t n = seg_len(i);
+    uint8_t *b = seg_alloc(n), *c = b ? seg_alloc(S->clen[i]) : NULL;
+    if (!c) { free(b); return 0; }
+    int lend = machine_taken;                             /* (the disk wants the OS: the machine lent back meanwhile) */
+    if (lend) { blit_wait(); input_suspend(); pace_suspend(); screen_suspend(); }
+    int ok = libc_read_at(S->fh, S->off[i], c, S->clen[i]);
+    if (lend) { screen_resume(); pace_resume(); input_resume(); }
+    ok = ok && inflate_raw(c, S->clen[i], b, n) == (long)n;
+    free(c);
+    if (!ok) { free(b); return 0; }
+    S->buf[i] = b;
+    S->resident += n;
+    S->loads++;
+    if (S->resident > S->peak) S->peak = S->resident;
+    return 1;
+}
+const uint8_t *rom_blk_in(uint32_t blk)
+{
+    int i = K->segs ? seg_of(blk) : 0;
+    if (K->segs && (K->segs->buf[i] || seg_load(i))) { seg_map(i); return rom_blk[blk]; }
+    logf_("ROM: $%05lx: %s\n", (unsigned long)(blk << 8), K->segs ? "its segment could not be read (the disk, or not enough memory)" : "read but not kept");
+    rom_bad_address(blk << 8);
+}
+static void segs_pass_end(void)                          /* (short of memory: every segment let go of, kept until room is needed) */
+{
+    struct segs *S = K->segs;
+    if (!S || !S->lean || CALL(SysBase, LVO_AvailMem, REG(D1, MEMF_ANY)) > 192 * 1024) return;
+    memset(rom_blk, 0, sizeof rom_blk);
+    memset(S->mapped, 0, sizeof S->mapped);
+    S->epoch++;
+}
+static void rom_keep_all(const uint8_t *rom)
+{
+    if (!rom) {                                           /* (the segment file: what is kept is read again as needed) */
+        memset(K->segs->mapped, 0, sizeof K->segs->mapped);
+        return;
+    }
+    for (uint32_t b = 0; b < ROM_SIZE >> 8; b++) {
+        uint32_t run = (ROM_SIZE >> 8) - 1 - b;
+        rom_blk[b] = rom + (b << 8);
+        rom_blk_run[b] = (uint8_t)(run > 255 ? 255 : run);
+    }
+}
+static uint32_t get32be(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
+/* nhl94.seg (amiga/tools/mkonedisk.sh): "NHL94SEG", version 1, the cartridge's CRC32, the segments, the
+ * cuts (amiga/host/romseg_gen.h's, which it must match), each segment's offset and deflated length, the
+ * raw deflate streams. -> 1: the cartridge is read from it */
+static int load_segs(void)
+{
+    static const char *const where[] = { "NHL94AGA:nhl94.seg", "PROGDIR:nhl94.seg", "NHL94PAK:nhl94.seg", "RAM:nhl94.seg" };
+    void *me = (void *)CALL(SysBase, LVO_FindTask, REG(A1, 0));
+    void **winptr = (void **)((UBYTE *)me + 184);
+    void *saved = *winptr;
+    *winptr = (void *)-1;
+    ULONG fh = 0;
+    for (unsigned i = 0; !fh && i < sizeof where / sizeof where[0]; i++) fh = libc_open(where[i]);
+    *winptr = saved;
+    if (!fh) return 0;
+    static uint8_t h[20 + 4 * (ROM_SEGS + 1) + 8 * ROM_SEGS];
+    struct segs *S = malloc(sizeof *S);
+    const char *err = !S ? "not enough memory" : !libc_read_at(fh, 0, h, sizeof h) || memcmp(h, "NHL94SEG", 8) || get32be(h + 8) != 1 ? "not a segment file of this version"
+                    : get32be(h + 12) != ROM_CRC32 ? "made from another cartridge than the US/Europe one" : get32be(h + 16) != ROM_SEGS ? "cut otherwise than this program's" : 0;
+    for (int i = 0; !err && i <= ROM_SEGS; i++) if (get32be(h + 20 + 4 * i) != rom_seg_at[i]) err = "cut otherwise than this program's";
+    if (err) { logf_("segment file: %s\n", err); free(S); libc_close(fh); return 0; }
+    memset(S, 0, sizeof *S);
+    S->fh = fh;
+    for (int i = 0; i < ROM_SEGS; i++) { S->off[i] = get32be(h + 20 + 4 * (ROM_SEGS + 1) + 8 * i); S->clen[i] = get32be(h + 24 + 4 * (ROM_SEGS + 1) + 8 * i); }
+    K->segs = S;
+    S->lean = CALL(SysBase, LVO_AvailMem, REG(D1, MEMF_FAST)) == 0;
+    if (!S->lean) {                                       /* (Fast RAM: all of it now, in one read, no disk while the game runs) */
+        uint32_t total = S->off[ROM_SEGS - 1] + S->clen[ROM_SEGS - 1];
+        uint8_t *all = malloc(total);
+        int ok = all && libc_read_at(fh, 0, all, total);
+        for (int i = 0; ok && i < ROM_SEGS; i++) {
+            uint32_t n = seg_len(i);
+            if (!(S->buf[i] = malloc(n)) || inflate_raw(all + S->off[i], S->clen[i], S->buf[i], n) != (long)n) { free(S->buf[i]); S->buf[i] = NULL; ok = 0; }
+            else { S->resident += n; S->loads++; }
+        }
+        free(all);
+        S->peak = S->resident;
+        if (!ok) logs("segment file: not read whole at the start; each segment read when first needed\n");
+        S->lean = !ok;
+    }
+    logf_("cartridge: from the segment file (made from the US/Europe cartridge, CRC32 9438F5DD), %s\n", S->lean ? "each segment read when first needed" : "all of it read");
+    return 1;
 }
 static ULONG bg_due;
 static ULONG snd_bytes;                                  /* (the sample cache's size: see its allocation) */
@@ -171,6 +310,7 @@ uint16_t plat_buttons(int pad, long h)
 
 void plat_frame_done(long frame)
 {
+    segs_pass_end();
     if (K->profiling) prof_sample(0);                     /* (this check is not the game's time) */
     long us, draw_us = 0;
     uint32_t h;
@@ -304,7 +444,7 @@ void plat_frame_done(long frame)
  * hash (intent.h) */
 void plat_vram_byte(uint16_t a, uint8_t b) { if (show_on) disp_vram_byte(a, b); if (intent_on) intent_byte(a, b); }
 uint8_t plat_vram_read(uint16_t a) { return show_on ? disp_byte(a) : 0; }
-void plat_vram_block(uint16_t a, const uint8_t *src, uint32_t words) { if (show_on) disp_vram_block(a, src, words); if (intent_on) intent_block(a, src, words); }
+void plat_vram_block(uint16_t a, const uint8_t *src, uint32_t words, uint32_t from) { if (show_on) disp_vram_block(a, src, words, from); if (intent_on) intent_block(a, src, words); }
 void plat_vram_copy(uint16_t a, uint16_t src, uint32_t n, uint8_t step) { if (show_on) disp_vram_copy(a, src, n, step); if (intent_on) intent_copy(a, src, n, step); }
 void plat_vsram(int i, uint16_t v) { if (show_on) disp_vsram(i, v); if (intent_on) intent_vsram(i, v); }
 void plat_vram_word(uint16_t a, uint16_t w) { if (show_on) disp_vram_word(a, w); if (intent_on) intent_word(a, w); }
@@ -390,7 +530,7 @@ static void run_one(void)
     frames_wanted = K->play ? 0x7FFFFFFF : K->frames_max && K->frames_max < t->frames ? K->frames_max : t->frames;
     memcpy(rules, rule_classic, sizeof rules);            /* the vanilla game (native/vanilla/stubs.c) */
     rom_cart = K->rom;
-    for (uint32_t pg = 0; pg < ROM_SIZE / 4096; pg++) rom_page[pg] = K->rom + pg * 4096;   /* (every page kept, in one block: amiga/notes/chip_budget.md step 5a) */
+    rom_keep_all(K->rom);                                 /* (every segment kept, in one block: amiga/notes/chip_budget.md step 5) */
     rom_art = NULL;
     rom_limit = ROM_SIZE;
     rosters_retail();
@@ -438,6 +578,7 @@ static void run_one(void)
         paced = K->skip && K->eclock_hz && pace_claim(SysBase);
         if (K->skip && !paced) logf_("%s: pacing: CIA-B timer A is not free; the passes follow the beam\n", t->name);
         if (!screen_open(K->pal, K->profile)) { logf_("%s: SHOW: not enough Chip RAM for the screen\n", t->name); R->aborted = 3; return; }
+        machine_taken = 1;                                /* (at once: the log not to the Shell, a segment read with the machine lent back) */
         disp_reset();
         disp_cartridge(rom_ptr(0), ROM_SIZE);                  /* (I-9: its tiles converted once) */
         if (K->tiles) pack_tiles_each(K->tiles, K->tiles_len, disp_tile_block);   /* (the asset pack's tiles, converted already) */
@@ -635,6 +776,7 @@ static const uint8_t *load_rom(const char *given)
     void **winptr = (void **)((UBYTE *)me + 184);         /* pr_WindowPtr: no "insert volume" requester while looking */
     void *saved = *winptr;
     static const char *const single[] = { "NHL94ROM:nhl94.bin", "PROGDIR:nhl94.bin", "RAM:nhl94.bin" };
+    if (!given && load_segs()) return NULL;              /* (the segment file first: the cartridge read as needed, K->segs) */
     uint8_t *rom = malloc(ROM_SIZE + 1);                  /* (one buffer: the halves are read straight into it) */
     if (!rom) { logs("ROM: not enough memory for 1 MB\n"); return NULL; }
     if (!given && load_pack(rom)) return rom;             /* (the asset pack first: the dump is not needed then) */
@@ -701,6 +843,8 @@ LONG amiga_main(const char *args, LONG arglen)
         if (!memcmp(args + i, "DRAW", 4)) K->prof_draw = 1;
     for (LONG i = 0; i + 4 <= arglen; i++)
         if (!memcmp(args + i, "TIME", 4)) K->timing = 1;
+    for (LONG i = 0; i + 6 <= arglen; i++)               /* (UNLOAD: the one-disk build's copy of this program in RAM: deleted once loaded, its memory the game's) */
+        if (!memcmp(args + i, "UNLOAD", 6)) CALL(DOSBase, LVO_DeleteFile, REG(D1, "RAM:NHL94VFY"));
     if (K->show) K->intent = 0;
     for (LONG i = 0; i + 7 <= arglen; i++) {
         if (memcmp(args + i, "FRAMES ", 7)) continue;
@@ -780,7 +924,7 @@ LONG amiga_main(const char *args, LONG arglen)
             free((void *)K->rom);
             K->rom = NULL;
         }
-        void *stack = K->rom ? malloc(65536) : NULL;
+        void *stack = K->rom || K->segs ? malloc(65536) : NULL;
         if (stack) {
             call_with_stack(run_tests, stack, (char *)stack + 65536);
             free(stack);
@@ -791,6 +935,8 @@ LONG amiga_main(const char *args, LONG arglen)
             else logf_("%s: %s (%ld scripts, %ld differing %s)\n", gate, bad || !ran ? "FAIL" : "PASS", ran, bad, K->intent || K->show || K->audio ? "passes" : "frames");
             rc = bad || !ran ? 10 : 0;
         }
+        if (K->segs) logf_("cartridge segments: %lu read from the disk, %lu freed again, at most %lu KB kept\n",
+                           (unsigned long)K->segs->loads, (unsigned long)K->segs->freed, (unsigned long)(K->segs->peak >> 10));
         free((void *)K->rom);
         CALL(SysBase, LVO_CloseDevice, REG(A1, io));
     }

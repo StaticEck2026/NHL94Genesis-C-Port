@@ -132,6 +132,15 @@ int libc_save(const char *path, const void *data, ULONG size)
 }
 
 /* up to max bytes of a file into buf: the bytes read, -1 when it cannot be opened */
+/* a file kept open (the cartridge's segment file, read a piece at a time): 0 if not there */
+ULONG libc_open(const char *path) { return CALL(DOSBase, LVO_Open, REG(D1, path), REG(D2, MODE_OLDFILE)); }
+void libc_close(ULONG fh) { if (fh) CALL(DOSBase, LVO_Close, REG(D1, fh)); }
+int libc_read_at(ULONG fh, ULONG at, void *buf, ULONG n)   /* 1: all n bytes read from offset at */
+{
+    if ((LONG)CALL(DOSBase, LVO_Seek, REG(D1, fh), REG(D2, at), REG(D3, OFFSET_BEGINNING)) < 0) return 0;
+    return (ULONG)CALL(DOSBase, LVO_Read, REG(D1, fh), REG(D2, buf), REG(D3, n)) == n;
+}
+
 LONG libc_read_into(const char *path, void *buf, ULONG max)
 {
     ULONG fh = CALL(DOSBase, LVO_Open, REG(D1, path), REG(D2, MODE_OLDFILE));

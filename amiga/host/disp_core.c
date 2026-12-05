@@ -2,6 +2,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include "disp_core.h"
+#include "cart.h"
 
 struct disp disp;
 
@@ -319,12 +320,19 @@ void disp_vram_long(uint16_t a, uint32_t v) { disp_vram_word(a, (uint16_t)(v >> 
  * time was most of the display backend's share of a match's logic. A tile-aligned upload from the
  * cartridge to tile-aligned VRAM takes each tile's planar rows from this cache instead, made the
  * first time the tile is used (the same bits tile_word would make, so the result is the same) */
-static const uint8_t *cart;
-static uint32_t cart_size;
+static uint32_t cart_size;                               /* (0: no cartridge given; read by address, amiga/host/cart.h) */
 static uint32_t *tc_block[0x100000 / 32 / 256 + 1];        /* 256 tiles (8 KB) a block, made when first needed */
 static uint8_t tc_phase[0x100000 / 32 / 256 + 1];          /* a block's tiles start at this offset in 32 (the sprite tiles are at $5DE84) */
 static uint8_t tc_made[0x100000 / 32 / 8 + 32];
-void disp_cartridge(const uint8_t *rom, uint32_t size) { cart = rom; cart_size = size > 0x100000 ? 0x100000 : size; }
+void disp_cartridge(const uint8_t *rom, uint32_t size) { (void)rom; cart_size = size > 0x100000 ? 0x100000 : size; }
+/* a tile's 32 bytes at cartridge offset off: where they lie in one buffer, else copied into tmp */
+static const uint8_t *cart_bytes(uint32_t off, uint8_t tmp[32])
+{
+    const uint8_t *p = rom_ptr(off);
+    if (rom_contig(off) >= 32) return p;
+    for (uint32_t i = 0; i < 32; i++) tmp[i] = rom_ptr((off + i) & 0xFFFFF)[0];
+    return tmp;
+}
 /* a block of the tile cache made ahead (the asset pack's TILE chunk: rows as big-endian planar longs):
  * every tile of it made. Kept by the caller for as long as the cache is used */
 void disp_sprite_art(const uint32_t *tiles, const uint16_t *tile_word)
@@ -346,7 +354,7 @@ void disp_tile_block(unsigned b, unsigned ph, const uint8_t *rows)
 }
 int disp_tile_phase(unsigned b) { return b < sizeof tc_phase && tc_block[b] ? tc_phase[b] : -1; }   /* (a block's phase, -1 if none made: amiga/tools/mkpages.py's tile map) */
 
-static const uint32_t *tile_planar(uint32_t off)          /* off: inside the cartridge, even; 0: not cached (no memory, or a block of another phase) */
+static const uint32_t *tile_planar(uint32_t off, const uint8_t *src)   /* off: inside the cartridge, even (src: its bytes, or NULL); 0: not cached (no memory, or a block of another phase) */
 {
     uint32_t ph = off & 31, key = off - ph, t = key >> 5, b = t >> 8;
     if (!tc_block[b]) {
@@ -355,7 +363,8 @@ static const uint32_t *tile_planar(uint32_t off)          /* off: inside the car
     } else if (tc_phase[b] != ph) return 0;
     uint32_t *rows = tc_block[b] + (t & 255) * 8;
     if (!(tc_made[t >> 3] >> (t & 7) & 1)) {
-        const uint8_t *p = cart + off;
+        uint8_t tmp[32];
+        const uint8_t *p = src ? src : cart_bytes(off, tmp);
         for (int r = 0; r < 8; r++, p += 4)
             rows[r] = (c2p[p[0]] | c2p[p[1]] >> 2) | ((c2p[p[2]] | c2p[p[3]] >> 2) >> 4);
         tc_made[t >> 3] |= (uint8_t)(1 << (t & 7));
@@ -367,10 +376,13 @@ static const uint32_t *tile_planar(uint32_t off)          /* off: inside the car
  * it has the tile's block in its phase, else made into tmp */
 const uint32_t *disp_cart_tile(uint32_t off, uint32_t tmp[8])
 {
-    const uint32_t *rows = off + 32 <= cart_size ? tile_planar(off) : 0;
+    const uint32_t *rows = off + 32 <= cart_size ? tile_planar(off, 0) : 0;
     if (rows) return rows;
+    uint8_t b[32];
+    const uint8_t *q = off + 32 <= 0x100000 ? cart_bytes(off, b) : 0;
+    if (!q) for (uint32_t i = 0; i < 32; i++) b[i] = rom_ptr((off + i) & 0xFFFFF)[0];
     for (int r = 0; r < 8; r++) {
-        const uint8_t *p = cart + ((off + 4u * (uint32_t)r) & 0xFFFFF);
+        const uint8_t *p = (q ? q : b) + 4 * r;
         tmp[r] = (c2p[p[0]] | c2p[p[1]] >> 2) | ((c2p[p[2]] | c2p[p[3]] >> 2) >> 4);
     }
     return tmp;
@@ -405,13 +417,13 @@ static int sat_block(uint16_t a, const uint8_t *src, uint32_t words)
     return 1;
 }
 
-void disp_vram_block(uint16_t a, const uint8_t *src, uint32_t words)
+void disp_vram_block(uint16_t a, const uint8_t *src, uint32_t words, uint32_t from)
 {
     if (a & 1) { for (uint32_t k = 0; k < 2 * words; k++) put((uint16_t)(a + k), src[k]); return; }
     if (disp.special[a >> 6] == 2 && sat_block(a, src, words)) return;
-    if (cart && src >= cart && src < cart + cart_size && !((uint32_t)(src - cart) & 1) && !(a & 31)) {
-        while (words >= 16 && !disp.special[a >> 6] && (uint32_t)(src - cart) + 32 <= cart_size) {   /* (whole tiles, in tiles-only VRAM) */
-            const uint32_t *pl = tile_planar((uint32_t)(src - cart));
+    if (cart_size && from < cart_size && !(from & 1) && !(a & 31)) {   /* (from: the cartridge address src holds, amiga/host/hal_core.c) */
+        while (words >= 16 && !disp.special[a >> 6] && from + 32 <= cart_size) {   /* (whole tiles, in tiles-only VRAM) */
+            const uint32_t *pl = tile_planar(from, src);
             if (!pl) break;
             tstale[a >> 8] &= (uint8_t)~(1 << ((a >> 5) & 7));   /* (the whole tile written: not stale) */
             uint32_t *row = disp.tile[a >> 5];
@@ -422,9 +434,10 @@ void disp_vram_block(uint16_t a, const uint8_t *src, uint32_t words)
                 disp.tile_bytes_written += 32;
             }
             memcpy(&vraw[a], src, 32);
-            vsrc[a >> 5] = (uint32_t)(src - cart) + 1;
+            vsrc[a >> 5] = from + 1;
             disp.tiles_cached++;
             src += 32;
+            from += 32;
             a = (uint16_t)(a + 32);
             words -= 16;
         }

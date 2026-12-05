@@ -16,7 +16,7 @@ void pace_nop(void);
 
 static void *ciab;
 static struct { ULONG succ, pred; UBYTE type; BYTE pri; const char *name; void *data; void (*code)(void); } irq;
-static int claimed, running;
+static int claimed, running, pace_pal;
 static void *saved_l6;
 static ULONG vbr, t16, genesis_mhz, eclk;
 static UWORD saved_intena;
@@ -45,6 +45,7 @@ void pace_start(ULONG eclock_hz, int pal)
 {
     ULONG num = pal ? 53203424u : 53693175u, den = pal ? 3420u * 313u : 3420u * 262u;   /* the Genesis's vblanks a second: num / den */
     genesis_mhz = (ULONG)((unsigned long long)num * 1000u / den);
+    pace_pal = pal;
     eclk = eclock_hz;
     t16 = (ULONG)(((unsigned long long)eclock_hz * den << 16) / num);   /* E clock ticks a Genesis vblank, 16.16 */
     pace_base = (UWORD)(t16 >> 16);
@@ -82,6 +83,19 @@ void pace_stop(void)
     CIAB_CRA = (UBYTE)(saved_cra & 0xEE);                 /* (its mode bits, stopped: ciab.resource's owner, us, gives it back unused) */
     if (saved_intena) CREG(INTENA) = 0xA000;
     running = 0;
+}
+
+/* stopped while the machine is lent back to the OS (screen_suspend: CIA-B's other interrupts are the
+ * OS's then, the disk's index among them), started again with the count kept: the passes are not due
+ * while the game waits for the disk */
+static int was_running;
+void pace_suspend(void) { was_running = running; if (running) pace_stop(); }
+void pace_resume(void)
+{
+    if (!was_running) return;
+    ULONG n = pace_count;
+    pace_start(eclk, pace_pal);
+    pace_count = n;
 }
 
 static UWORD counter(void)

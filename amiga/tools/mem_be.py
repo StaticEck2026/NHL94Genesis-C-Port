@@ -59,12 +59,17 @@ FILE_REWRITES = {
         ("    for (uint32_t a = 0; a < RAM_SIZE; a++) b[ram_host_[a]] = in[a];", "    __builtin_memcpy(b, in, RAM_SIZE);"),
     ],
     'rom.h': [
-        # (the cartridge by pages, amiga/notes/chip_budget.md step 5: each 4 KB page where it is kept, the pages
-        # of a run kept one after the other, so that a read across a page of the same run is right)
+        # (the cartridge in segments, amiga/notes/chip_budget.md step 5: each 256-byte block where it is kept,
+        # in the buffer of the segment it belongs to; a segment is cut only where one of the game's objects
+        # starts (amiga/host/romseg.h), so a pointer the game walks stays in its segment's buffer)
         ("    if (addr < ROM_SIZE) return rom_cart + addr;",
-         "    if (addr < ROM_SIZE) { const uint8_t *pg = rom_page[addr >> 12]; return (pg ? pg : rom_page_in(addr >> 12)) + (addr & 4095); }"),
+         "    if (addr < ROM_SIZE) { const uint8_t *b = rom_blk[addr >> 8]; return (b ? b : rom_blk_in(addr >> 8)) + (addr & 255); }"),
         ("int rom_load(const char *path);",
-         "int rom_load(const char *path);\nextern const uint8_t *rom_page[ROM_SIZE / 4096];   /* (amiga/tools/mem_be.py: each page of the cartridge where it is kept, NULL if not) */\nconst uint8_t *rom_page_in(uint32_t page);      /* (a page not kept: the platform's, amiga/host/verify.c) */"),
+         "int rom_load(const char *path);\n#define ROM_SEGMENTED 1\n"
+         "extern const uint8_t *rom_blk[ROM_SIZE >> 8];      /* (amiga/tools/mem_be.py: each 256-byte block of the cartridge where it is kept, NULL if not) */\n"
+         "extern uint8_t rom_blk_run[ROM_SIZE >> 8];         /* (the blocks after it in the same buffer, at most 255) */\n"
+         "const uint8_t *rom_blk_in(uint32_t blk);         /* (a block not kept: its segment loaded, the platform's) */\n"
+         "static inline uint32_t rom_contig(uint32_t addr) { return ((uint32_t)rom_blk_run[addr >> 8] + 1) * 256 - (addr & 255); }   /* (the bytes from addr in one buffer: addr's block kept) */"),
     ],
     'mem.h': [
         ("        if (p.o + i >= RAM_SIZE || ram_host_[p.o + i] != p.o + i) ram_bytes_fail_(p, n);",
@@ -75,24 +80,28 @@ FILE_REWRITES = {
 # routines replaced for the 68020 (amiga/host/hot.c): made weak in the copy, src/ unchanged
 WEAK = {
     'middle.c': ["void remap(uint32_t src, uint32_t table, uint16_t words, uint16_t vram)\n{"],
+    'checksum.c': ["void ValidationRoutine(void)\n{"],
 }
 
 
-def main(src, out):
+def main(src, out, rom_only=False):
     os.makedirs(out, exist_ok=True)
     for f in glob.glob(os.path.join(src, '*.c')) + glob.glob(os.path.join(src, '*.h')):
         dst = os.path.join(out, os.path.basename(f))
         data = open(f).read()
-        if os.path.basename(f) == 'mem.h':
+        if rom_only:                                      # (--rom-only: the host's segment check, amiga/tools/halcheck.sh)
+            for old, new in FILE_REWRITES['rom.h'] if os.path.basename(f) == 'rom.h' else []:
+                data = data.replace(old, new)
+        elif os.path.basename(f) == 'mem.h':
             for old, new in REWRITES:
                 if data.count(old) != 1:
                     sys.exit('mem_be.py: src/mem.h no longer has: ' + old[:70])
                 data = data.replace(old, new)
-        for old, new in FILE_REWRITES.get(os.path.basename(f), []):
+        for old, new in [] if rom_only else FILE_REWRITES.get(os.path.basename(f), []):
             if data.count(old) != 1:
                 sys.exit('mem_be.py: src/%s no longer has: %s' % (os.path.basename(f), old[:70]))
             data = data.replace(old, new)
-        for sig in WEAK.get(os.path.basename(f), []):
+        for sig in [] if rom_only else WEAK.get(os.path.basename(f), []):
             if data.count(sig) != 1:
                 sys.exit('mem_be.py: src/%s no longer has: %s' % (os.path.basename(f), sig.split('\n')[0]))
             data = data.replace(sig, '__attribute__((weak)) ' + sig)
@@ -101,6 +110,7 @@ def main(src, out):
 
 
 if __name__ == '__main__':
-    if len(sys.argv) != 3:
+    args = [a for a in sys.argv[1:] if a != '--rom-only']
+    if len(args) != 2:
         sys.exit(__doc__)
-    main(sys.argv[1], sys.argv[2])
+    main(args[0], args[1], '--rom-only' in sys.argv)

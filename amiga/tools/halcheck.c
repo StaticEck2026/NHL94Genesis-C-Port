@@ -29,6 +29,69 @@ static uint32_t pack_tile_len;
 #include "disp_obj.h"
 #include "blit.h"
 #include "mdrt/vdp.h"                                     /* the host build's renderer: the picture reference only */
+#ifdef ROM_SEGMENTED
+#include <sys/mman.h>
+#include <unistd.h>
+#include "romseg_gen.h"
+/* HALCHECK_SEGS (amiga/tools/halcheck.sh with the segmented rom.h, amiga/tools/mem_be.py --rom-only):
+ * each segment of the cartridge in a mapping of its own with no access on either side, its bytes against
+ * the far side (right, the default) or the near side (left): a pointer the game walks out of its segment
+ * stops the run (SIGSEGV) where amiga/tools/mksegs.py's cut is wrong */
+const uint8_t *rom_blk[ROM_SIZE >> 8];
+uint8_t rom_blk_run[ROM_SIZE >> 8];
+/* HALCHECK_SEGS_DROP=1: at each frame's end every segment made unreadable and its blocks not kept, as the
+ * Amiga's segments are when they may be let go; a block read through rom_ptr makes its segment readable
+ * again. A pointer the game keeps across a frame and reads through without rom_ptr stops the run there */
+static struct seg { uint8_t *at; uint32_t a, b; size_t room; } seg[ROM_SEGS];
+static uint8_t blk_seg[ROM_SIZE >> 8];
+static int nseg, seg_drop;
+static void seg_map(int i)
+{
+    struct seg *q = &seg[i];
+    mprotect((void *)((uintptr_t)q->at & ~(uintptr_t)(sysconf(_SC_PAGESIZE) - 1)), q->room, PROT_READ);
+    for (uint32_t k = q->a; k < q->b; k += 256) {
+        if (blk_seg[k >> 8] != i) continue;
+        rom_blk[k >> 8] = q->at + (k - q->a);
+        uint32_t run = (q->b - k) / 256 - 1;
+        rom_blk_run[k >> 8] = (uint8_t)(run > 255 ? 255 : run);
+    }
+}
+const uint8_t *rom_blk_in(uint32_t blk)
+{
+    if (!seg_drop) { fprintf(stderr, "halcheck: block $%05X not kept\n", blk << 8); abort(); }
+    seg_map(blk_seg[blk]);
+    return rom_blk[blk];
+}
+static void segs_drop(void)
+{
+    if (!seg_drop) return;
+    for (int i = 0; i < nseg; i++) mprotect((void *)((uintptr_t)seg[i].at & ~(uintptr_t)(sysconf(_SC_PAGESIZE) - 1)), seg[i].room, PROT_NONE);
+    memset(rom_blk, 0, sizeof rom_blk);
+}
+static void segs_make(const uint8_t *rom, int left)
+{
+    size_t pg = (size_t)sysconf(_SC_PAGESIZE);
+    int lo = ROM_SEGS, hi = -1;                           /* (HALCHECK_SEGS_JOIN=lo-hi: those cuts left out, to find a wrong one) */
+    if (getenv("HALCHECK_SEGS_JOIN")) sscanf(getenv("HALCHECK_SEGS_JOIN"), "%d-%d", &lo, &hi);
+    for (int i = 0, j; i < ROM_SEGS; i = j) {
+        for (j = i + 1; j < ROM_SEGS && j >= lo && j <= hi; j++) { }
+        uint32_t a = rom_seg_at[i] & ~255u, b = (rom_seg_at[j] + 255u) & ~255u, n = b - a;
+        size_t room = (n + pg - 1) / pg * pg;
+        uint8_t *m = mmap(0, room + 2 * pg, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (m == MAP_FAILED) { perror("mmap"); exit(2); }
+        uint8_t *at = left ? m + pg : m + pg + room - n;
+        memcpy(at, rom + a, n);
+        mprotect(m, pg, PROT_NONE);
+        mprotect(m + pg + room, pg, PROT_NONE);
+        seg[nseg] = (struct seg){ at, a, b, room };
+        for (uint32_t k = a; k < b; k += 256) blk_seg[k >> 8] = (uint8_t)nseg;   /* (a block cut through belongs to the later segment) */
+        nseg++;
+    }
+    for (int i = 0; i < nseg; i++) seg_map(i);
+    seg_drop = getenv("HALCHECK_SEGS_DROP") != NULL;
+    printf("halcheck: the cartridge in %d segments, guarded on the %s%s\n", nseg, left ? "left" : "right", seg_drop ? ", let go at each frame" : "");
+}
+#endif
 
 #define FNV0 0xCBF29CE484222325ull
 static uint64_t fnv(uint64_t h, const void *p, size_t n)
@@ -69,7 +132,7 @@ static unsigned long n_words, n_block_words, n_bytes, n_fill, n_cram, frame_vwor
 void plat_vram_byte(uint16_t a, uint8_t b) { intent_byte(a, b); disp_vram_byte(a, b); vput(a, b); n_bytes++; }
 uint8_t plat_vram_read(uint16_t a) { return vram[a]; }
 void plat_sprite_art(const uint32_t *tiles, const uint16_t *tw) { disp_sprite_art(tiles, tw); }
-void plat_vram_block(uint16_t a, const uint8_t *src, uint32_t words) { intent_block(a, src, words); disp_vram_block(a, src, words); for (uint32_t k = 0; k < 2 * words; k++) vput((uint16_t)(a + k), src[k]); n_block_words += words; }
+void plat_vram_block(uint16_t a, const uint8_t *src, uint32_t words, uint32_t from) { intent_block(a, src, words); disp_vram_block(a, src, words, from); for (uint32_t k = 0; k < 2 * words; k++) vput((uint16_t)(a + k), src[k]); n_block_words += words; }
 void plat_vram_word(uint16_t a, uint16_t w) { intent_word(a, w); disp_vram_word(a, w); vput(a, (uint8_t)(w >> 8)); vput((uint16_t)(a + 1), (uint8_t)w); n_words++; }
 void plat_vram_long(uint16_t a, uint32_t v) { intent_long(a, v); disp_vram_long(a, v); for (int k = 0; k < 4; k++) vput((uint16_t)(a + k), (uint8_t)(v >> (24 - 8 * k))); n_words += 2; }
 void plat_vram_fill(uint16_t a, uint8_t b, uint32_t n, uint8_t step) { intent_fill(a, b, n, step); disp_vram_fill(a, b, n, step); n_fill += n; while (n--) { vput(a ^ 1, b); a = (uint16_t)(a + step); } }
@@ -297,6 +360,9 @@ static jmp_buf done;
 static int skipped;
 void plat_frame_done(long frame)
 {
+#ifdef ROM_SEGMENTED
+    segs_drop();                                          /* (HALCHECK_SEGS_DROP: the segments let go at each frame) */
+#endif
     static uint8_t ram[RAM_SIZE];
     const char *want = getenv("HALCHECK_FRAMES");         /* "406,431,...": what those frames asked of the VDP */
     if (want) {
@@ -497,6 +563,9 @@ int main(int argc, char **argv_in)
         rom_cart = packrom;
         pack_tile_chunk = pack_tiles(buf, n, &pack_tile_len);   /* (buf kept: the tile cache's blocks made ahead) */
     }
+#ifdef ROM_SEGMENTED
+    segs_make(rom_cart, getenv("HALCHECK_SEGS") && !strcmp(getenv("HALCHECK_SEGS"), "left"));
+#endif
     golden = fopen(argv[2], "r");
     frames_wanted = atol(argv[3]);
     if (argc > 4 && !load_script(argv[4])) return 2;

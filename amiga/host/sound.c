@@ -13,6 +13,7 @@
  * PSG's audible channels, take the others; a key on takes the quietest voice when none is free. */
 #include <string.h>
 #include "sound.h"
+#include "cart.h"
 #include "fmpatch.h"
 #include "fmtab.h"
 
@@ -21,7 +22,6 @@ struct paula_voice paula[4];
 #define FM_CLOCK 7670453u                                 /* the YM2612's clock (NTSC) */
 #define PAULA_CLOCK 3579545u                              /* Paula's (NTSC) */
 #define PATCHES 256
-static const uint8_t *rom;
 static uint8_t *chip, *chip_end, *chip_next;
 static int8_t *patch_wave[PATCHES][5];                    /* lengths 128, 64, 32, 16, 8 */
 static int8_t *square, *noise, *silence;
@@ -44,7 +44,7 @@ static void *alloc(uint32_t n)
 
 int sound_start(uint8_t *c, uint32_t bytes, const uint8_t *r)
 {
-    chip = c; chip_end = c + bytes; chip_next = c; rom = r;
+    chip = c; chip_end = c + bytes; chip_next = c; (void)r;   /* (the cartridge read through rom_ptr: amiga/tools/mem_be.py's segments) */
     memset(patch_wave, 0, sizeof patch_wave);
     memset(fm, 0, sizeof fm);
     memset(&psg, 0, sizeof psg);
@@ -66,7 +66,15 @@ int sound_start(uint8_t *c, uint32_t bytes, const uint8_t *r)
 
 /* ---- FM ----------------------------------------------------------------------------------------- */
 
-static const uint8_t *patch_bytes(int idx) { return rom + 0x2C248u + (uint32_t)idx * 32u; }   /* (fm_instrument_patches: bank 5, $C248 in the relay's window) */
+static const uint8_t *patch_bytes(int idx)              /* (fm_instrument_patches: bank 5, $C248 in the relay's window) */
+{
+    static uint8_t b[32];
+    uint32_t a = 0x2C248u + (uint32_t)idx * 32u;
+    const uint8_t *p = rom_ptr(a);
+    if (rom_contig(a) >= 32) return p;                    /* (in one buffer, as it nearly always is) */
+    for (uint32_t i = 0; i < 32; i++) b[i] = rom_ptr(a + i)[0];
+    return b;
+}
 
 static const int8_t *pack_wave;                          /* the asset pack's patches rendered already (pack.h WAVE), or NULL */
 void sound_waves(const int8_t *w) { pack_wave = w; }
@@ -145,13 +153,13 @@ static const int8_t *pcm_take(uint32_t addr, uint32_t *len)
 {
     const uint8_t *tab = z80 + ((uint32_t)z80[0x83] << 8 & 0x1F00);
     uint32_t n = 0;
-    while (addr + n < 0x100000u && n < 0x1FFF0u && tab[rom[addr + n]]) n++;
+    while (addr + n < 0x100000u && n < 0x1FFF0u && tab[rom_ptr(addr + n)[0]]) n++;
     n &= ~1u;
     if (n < 2) { *len = 4; return silence; }
     int8_t *s = alloc(n);
     if (!s) { chip_next = chip + (32 + 4096 + 4) ; memset(patch_wave, 0, sizeof patch_wave); s = alloc(n); }   /* (full: the cache starts again) */
     if (!s) { *len = 4; return silence; }
-    for (uint32_t i = 0; i < n; i++) s[i] = (int8_t)(tab[rom[addr + i]] - 128);
+    for (uint32_t i = 0; i < n; i++) s[i] = (int8_t)(tab[rom_ptr(addr + i)[0]] - 128);
     *len = n;
     return s;
 }

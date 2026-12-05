@@ -17,7 +17,8 @@ static inline int16_t pucky(void) { return (int16_t)g.pucky; }
 static inline int16_t puckc(void) { return (int16_t)puck_carrier(); }
 /* the Penaltylist entry of penalty number d0 (a word offset into the table): byte 0 = delay before
  * the stop, byte 1 = minutes, +2 a String (the message), then the referee animation */
-static inline const uint8_t *penalty_entry(uint16_t pen) { const uint8_t *t = rom_ptr(SYM_Penaltylist); return t + rd16(t + pen); }
+static inline uint32_t penalty_at(uint16_t pen) { return SYM_Penaltylist + rd16(rom_ptr(SYM_Penaltylist + pen)); }   /* (its 68000 address) */
+static inline const uint8_t *penalty_entry(uint16_t pen) { return rom_ptr(penalty_at(pen)); }
 static inline uint8_t *penbuf(void) { return g.PenBuf; }
 
 /* penalty94.asm:AddPenalty. Add penalty d0 for player a3. Ignored while the clock is stopped,
@@ -453,7 +454,7 @@ void prefmes(int16_t pen)
         printz(str_prefmes_3, sizeof str_prefmes_3);
         const uint8_t *a1 = penalty_entry((uint16_t)pen) + 2;
         g.printx -= rd16(a1) >> 1;
-        print((uint32_t)(a1 - rom_cart));
+        print(penalty_at((uint16_t)pen) + 2);
         return;
     }
     if (pen < 0) {
@@ -472,7 +473,7 @@ void prefmes(int16_t pen)
     Framer(d0, 3);
     g.printy -= 2;
     g.printx += 1;
-    print((uint32_t)(a1 - rom_cart));
+    print(penalty_at((uint16_t)pen) + 2);
 }
 
 /* penalty94.asm:ClearPenaltyMessage. Blank the horizontal mode penalty message line. */

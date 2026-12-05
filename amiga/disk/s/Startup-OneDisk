@@ -1,10 +1,11 @@
-; NHL94AGA, the one-disk build (private: made from your own cartridge dump). The game and its assets
-; are packed on this disk; NHL94RUN unpacks them into RAM: (about 1.4 MB of Fast RAM), the game runs
-; from there, and NHL94RUN SAVE puts the save and the settings back on this disk afterwards.
+; NHL94AGA, the one-disk build (private: made from your own cartridge dump). NHL94RUN unpacks the game
+; into RAM: and it runs from there; the cartridge's segments are read from this disk as the game needs
+; them (keep it in the drive: on a 2 MB A1200 without Fast RAM, a new screen may read the disk). NHL94RUN
+; SAVE puts the save and the settings back on this disk afterwards.
 FailAt 21
 Echo "NHL94AGA (native Amiga 1200 AGA port), see ReadMe and Credits.txt on this disk"
 NHL94RUN
 Echo "The game: joystick in port 2 (or a CD32 pad); keyboard: cursor keys, Z X C, P = Start, Esc quits"
-RAM:NHL94VFY PLAY
+RAM:NHL94VFY PLAY UNLOAD
 NHL94RUN SAVE
 Echo "Finished. NHL94VFY.log on this disk says what happened."
