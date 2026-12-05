@@ -146,6 +146,10 @@ static inline uint32_t rev4(uint32_t v)                  /* each byte's bits rev
 
 /* the cells cx0 to cx1 of cell row cy, made in Fast RAM a plane row at a time and copied into the
  * rink bitmap and its mask in longs (Chip RAM byte writes are slow); the first 40 columns again at 64 */
+#if defined(__mc68020__)
+void rink_stage68(uint8_t *pl, uint8_t *ph, const uint16_t *cells, int n, const void *tiles, const uint8_t *rev_, uint8_t *hiout, int hseen);
+#endif
+
 /* a cell's eight rows into the staging (plane rows TS bytes apart): the four planes, the palette's two
  * (k4, k5: 0 or 0xFF), each row's opaque pixels in o8. hf: the rows' bits reversed (a horizontal flip) */
 static inline uint32_t rink_cell_rows(uint8_t *pl, const uint32_t *tr, int step, uint32_t k4, uint32_t k5, uint8_t *o8, int hf, int TS)
@@ -178,6 +182,14 @@ static void rink_run(int cy, int cx0, int cx1, int dup)
     int hseen = 0;                                        /* (high pixels before or possible now: the mask's bytes made and written) */
     for (int cx = cx0; cx <= cx1; cx++) hseen |= hic[cx] | (cells[cx] & 0x8000);
     uint32_t hbits[2] = { 0, 0 };
+#if defined(__mc68020__)
+    uint8_t hio[64];                                      /* (the 68020's own code, rink68.S: the loop below's work) */
+    rink_stage68((uint8_t *)tl[0] + par, (uint8_t *)tl[1] + par, cells + cx0, n, disp.tile, rev, hio, hseen);
+    for (int j = 0; j < n; j++) {
+        hic[cx0 + j] = hio[j] != 0;
+        if (hio[j]) hbits[(cx0 + j) >> 5] |= 1u << ((cx0 + j) & 31);
+    }
+#else
     for (int cx = cx0; cx <= cx1; cx++) {
         unsigned e = cells[cx];
         const uint32_t *tr = disp.tile[e & 0x7FF];
@@ -198,6 +210,7 @@ static void rink_run(int cy, int cx0, int cx1, int dup)
         hic[cx] = any != 0;
         if (any) hbits[cx >> 5] |= 1u << (cx & 31);
     }
+#endif
     uint64_t run = col_mask(cx0, cx1);
     rink_hi_row[cy] = (rink_hi_row[cy] & ~run) | ((uint64_t)hbits[1] << 32 | hbits[0]);
     int n1 = dup && cx0 < 40 ? (cx1 < 40 ? cx1 : 39) - cx0 + 1 : 0;   /* (dup 0: the copy at 64 left to the caller) */

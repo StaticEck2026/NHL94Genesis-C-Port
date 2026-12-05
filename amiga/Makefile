@@ -39,7 +39,7 @@ GSRC    := $(filter-out ../src/z80.c,$(wildcard ../src/*.c))
 GOBJS   := $(GSRC:../src/%.c=$(B)/game/%.o)
 # HOT=0 leaves out host/hot.c (the game's routines replaced for the 68020): the reference build
 HOT     ?= 1
-VOBJS   := $(B)/start.o $(B)/verify.o $(B)/hal_core.o $(B)/libc_amiga.o $(B)/prof.o $(B)/prof_asm.o $(B)/libc.o \
+VOBJS   := $(B)/start.o $(B)/verify.o $(B)/hal_core.o $(B)/libc_amiga.o $(B)/prof.o $(B)/prof_asm.o $(B)/rink68.o $(B)/libc.o \
            $(B)/disp_core.o $(B)/disp_draw.o $(B)/disp_obj.o $(B)/blit.o $(B)/screen.o $(B)/input.o $(B)/pace.o $(B)/hostmenu.o $(B)/sound.o $(B)/fmpatch.o $(B)/audio.o $(if $(filter 1,$(HOT)),$(B)/hot.o,) $(GOBJS)
 ADF     := $(B)/nhl94-aga-v$(VERSION).adf
 
