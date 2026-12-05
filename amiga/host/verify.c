@@ -303,7 +303,7 @@ static uint16_t *times;
 static UBYTE *obj_chip, *obj_a, *obj_spr, *win_planes, *snd_chip;
 static int obj_slots;                            /* (the sprite image slots: 128, 64 without Fast RAM) */
 static int sound_on;                             /* (SHOW: sound.c plays the game's sound on Paula) */             /* (SHOW: the scrolled scene's bitmaps in Chip RAM; the window for the planes' hash) */
-static struct spike { long frame; uint32_t lines, rebuild, rink, a, redo, rb, ph[6], wait, cells, acells, blits; } spikes[48];   /* (SHOW: the drawings over 3 frames, by part) */
+static struct spike { long frame; uint32_t lines, rebuild, rink, a, redo, rb, ph[6], wait, cells, acells, blits; } spikes[12];   /* (SHOW: the drawings over 3 frames, by part) */
 static int n_spike;
 static int was_obj;                          /* (SHOW: each pass's logic and drawing in raster lines, for NAME.drw) */                   /* (SHOW: the time base is the beam, raster lines; the E clock stops while the machine is taken) */
 static long line_ns(void) { return screen_pal ? 64000 : 63556; }
@@ -374,7 +374,7 @@ void plat_frame_done(long frame)
             struct obj o0 = obj;
             obj_update(); was_obj = 1; draw_waits += blit_wait_time - w0; draw_wait_total = draw_waits;
             ULONG dl_ = screen_lines() - t1;              /* (SHOW: a drawing of more than 3 frames noted by its parts, logged at the end) */
-            if (dl_ > 3u * (ULONG)screen_frame_lines() && n_spike < 48) {
+            if (dl_ > 3u * (ULONG)screen_frame_lines() && n_spike < 12) {
                 struct spike *k = &spikes[n_spike++];
                 k->frame = frame; k->lines = dl_; k->rebuild = obj.ph_rebuild - o0.ph_rebuild; k->rink = obj.ph_rink - o0.ph_rink;
                 k->a = obj.ph_a - o0.ph_a; k->redo = obj.a_redos - o0.a_redos; k->rb = obj.rebuilds - o0.rebuilds;
