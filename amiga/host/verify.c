@@ -65,7 +65,7 @@ static const struct test { const char *name; long frames; const char *script; } 
 /* what survives the game's power on: kept in exec memory, its address in .keep */
 struct result { long frames, bad, first_bad, max_us, max_frame, first_us, over90, over100, aborted, noref; unsigned long long sum_us; uint32_t dmas, commands;
                 long draw_max, draw_max_frame, late, late_shown; unsigned long long draw_sum;
-                long skipped, slip, deferred; };   /* (SKIP: passes not drawn, and vblanks the game's time fell behind by) */   /* (SHOW: the drawing's time, passes shown late) */
+                long skipped, slip, deferred, und_behind, und_est; };   /* (SKIP: passes not drawn, and vblanks the game's time fell behind by) */   /* (SHOW: the drawing's time, passes shown late) */
 struct keep {
     void *sys, *dos, *timer;
     const uint8_t *rom;
@@ -345,7 +345,7 @@ void plat_frame_done(long frame)
             ULONG T = (ULONG)screen_frame_lines(), f = (t1 - t_lines + T - 1) / T;
             next_due = due + (f ? f : 1);
             ideal_ticks += f ? f : 1;
-            if (clock_now() >= next_due) drawn = 0;
+            if (clock_now() >= next_due) { drawn = 0; R->und_behind++; }
             /* nor one whose drawing would put the game more than the pacing's allowance behind: the
              * median of the last eight pictures' drawing (of this kind: the scrolled scene or the composed
              * picture) as its guess; after 16 passes not drawn, one is drawn all the same */
@@ -362,7 +362,7 @@ void plat_frame_done(long frame)
                         for (int b = a + 1; b < 8; b++) if (v8[b] > v8[a]) { ULONG x = v8[a]; v8[a] = v8[b]; v8[b] = x; }
                     est = v8[EST_RANK - 1]; (void)top;
                 }
-                if (clock_now() + (est + T - 1) / T > next_due + 1) drawn = 0;
+                if (clock_now() + (est + T - 1) / T > next_due + 1) { drawn = 0; R->und_est++; }
             }
         }
         int passing = K->play && hal_skipping;            /* (PLAY: a screen the game lets the port pass over, the EA Sports screen: run at once, undrawn) */
@@ -741,6 +741,7 @@ static void run_one(void)
                                t->name, (unsigned long)obj.wait_start, (unsigned long)(obj.wait_start / obj.updates));
         if (K->skip) {
             ULONG took = clock_now() - due_first;
+            logf_("%s: pace: not drawn %ld: %ld behind already, %ld for the drawing's guess, %ld waiting on the rink's cells or a picture drawn ahead\n", t->name, R->skipped, R->und_behind, R->und_est, R->deferred);
             logf_("%s: pace: %ld passes took %lu Genesis vblanks; the cartridge's pace (a vblank a pass, or the pass's own logic time) %lu: the game ran at %lu.%lu%% of its speed\n",
                   t->name, R->frames, took, ideal_ticks, took ? ideal_ticks * 100u / took : 0, took ? (ideal_ticks * 1000u / took) % 10 : 0);
         }
