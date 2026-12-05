@@ -134,6 +134,8 @@ static uint32_t obj_lines(void) { return (uint32_t)screen_lines(); }   /* (disp_
 static inline ULONG clock_now(void) { return paced ? pace_count : vb_count; }
 #define OBJ_HEAVY 96                                      /* (the rink's cells on the screen a picture may wait on: about one cell row and a half) */
 static ULONG bg_due;
+static ULONG draw_hist[2][8];                             /* (SKIP: the last pictures' drawing, raster lines: the composed picture's, the scrolled scene's) */
+static unsigned draw_hpos[2], undrawn_run;
 static int bg_more(void) { return clock_now() < bg_due; }   /* (the pass has time left: the next one not due yet) */
 static uint16_t *times;
 static UBYTE *obj_chip, *win_planes, *snd_chip;
@@ -176,6 +178,15 @@ void plat_frame_done(long frame)
             next_due = due + (f ? f : 1);
             ideal_ticks += f ? f : 1;
             if (clock_now() >= next_due) drawn = 0;
+            /* nor one whose drawing would put the game more than the pacing's allowance behind: the
+             * worst of the last eight pictures' drawing (of this kind: the scrolled scene or the composed
+             * picture) as its guess; after 16 passes not drawn, one is drawn all the same */
+            else if (undrawn_run < 16) {
+                int kind = obj_chip && obj_scene();
+                ULONG est = 0;
+                for (int i = 0; i < 8; i++) if (draw_hist[kind][i] > est) est = draw_hist[kind][i];
+                if (clock_now() + (est + T - 1) / T > next_due + 2) drawn = 0;
+            }
         }
         int objmode = obj_chip && obj_scene();
         /* a pass whose picture would wait on many of the rink's cells (the game writing much of the rink
@@ -195,6 +206,8 @@ void plat_frame_done(long frame)
         prof_on = 0;
         us = (long)((t1 - t_lines) * (ULONG)line_ns() / 1000);
         draw_us = (long)((t2 - t1) * (ULONG)line_ns() / 1000);
+        if (drawn) { int kind = objmode; draw_hist[kind][draw_hpos[kind]++ & 7] = t2 - t1; undrawn_run = 0; }
+        else undrawn_run++;
         if (times && frame <= frames_wanted) {
             ULONG l = t1 - t_lines, dl = t2 - t1;
             times[2 * (frame - 1)] = (uint16_t)(l > 0xFFFF ? 0xFFFF : l);
