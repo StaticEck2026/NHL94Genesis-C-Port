@@ -299,6 +299,7 @@ void plat_vram_word(uint16_t a, uint16_t w) { if (show_on) disp_vram_word(a, w);
 void plat_vram_long(uint16_t a, uint32_t v) { if (show_on) disp_vram_long(a, v); if (intent_on) intent_long(a, v); }
 void plat_vram_fill(uint16_t a, uint8_t b, uint32_t n, uint8_t step) { if (show_on) disp_vram_fill(a, b, n, step); if (intent_on) intent_fill(a, b, n, step); }
 void plat_cram(int i, uint16_t c) { if (show_on) disp_cram(i, c); if (intent_on) intent_cram(i, c); }
+void plat_sprite_art(const uint32_t *tiles, const uint16_t *tw) { disp_sprite_art(tiles, tw); }
 void plat_reg(int r, uint8_t v) { if (show_on) disp_reg(r, v); if (intent_on) intent_reg(r, v); }
 /* the sound requests: with SHOW (and PLAY) to the sound backend (sound.c, Paula); with AUDIO into
  * the pass's hash (sndcmd.h) */

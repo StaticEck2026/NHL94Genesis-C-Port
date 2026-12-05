@@ -43,6 +43,8 @@ struct disp {
     uint8_t any_tile_dirty_b;
     uint8_t tile_dirty_s[DISP_TILES / 8];                 /* and again, cleared only by the scrolled scene's sprite images when they have taken them */
     uint8_t any_tile_dirty_s;
+    uint32_t art_tiles[80];                               /* each sprite-table entry's art (the cartridge address of its tiles, 0: none) ... */
+    uint16_t art_tw[80];                                  /* ... and the tile word it was noted with (the entry's own must be the same) */
     uint8_t cell_dirty[3][DISP_PLANE_CELLS / 8];          /* a cell of A, B or the window was written */
     uint8_t any_tile_dirty, any_cell_dirty, layout_dirty; /* layout_dirty: a register that places or sizes the picture */
     uint32_t layout_regs;                                 /* which registers set layout_dirty (a bit each, cleared with it) */
@@ -63,6 +65,9 @@ void disp_vram_byte(uint16_t a, uint8_t b);
 void disp_vram_word(uint16_t a, uint16_t w);
 void disp_vram_long(uint16_t a, uint32_t v);
 void disp_vram_block(uint16_t a, const uint8_t *src, uint32_t words);
+uint32_t disp_tile_src(unsigned t);                       /* a VRAM tile's source: the cartridge offset + 1 of the tile uploaded there, 0 if written otherwise since */
+const uint32_t *disp_cart_tile(uint32_t off, uint32_t tmp[8]);   /* a cartridge tile's planar rows (the tile cache's, or made into tmp) */
+void disp_sprite_art(const uint32_t *tiles, const uint16_t *tile_word);   /* the sprite table's entries' art as the game noted it (hal_core.c), kept in disp.art_* */
 void disp_tile_block(unsigned b, unsigned ph, const uint8_t *rows);   /* a tile cache block made ahead (the asset pack's TILE) */
 int disp_tile_phase(unsigned b);                          /* the cartridge tile cache's block b: its phase (0-31), -1 if not made */
 void disp_cartridge(const uint8_t *rom, uint32_t size);

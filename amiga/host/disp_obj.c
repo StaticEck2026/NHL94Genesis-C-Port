@@ -594,7 +594,7 @@ static void op_a(uint8_t *buf, int b, const uint8_t *mask, const uint8_t (*fast)
 
 /* ---- the sprites ------------------------------------------------------------------------------ */
 
-struct spr { int x, y, w, h, pri, link; unsigned e; };
+struct spr { int x, y, w, h, pri, link; unsigned e; uint32_t art; };   /* (art: the cartridge address of its tiles, the game's note; 0: from VRAM) */
 static struct spr sp[80];
 static int nsp;
 static uint8_t cpu_line[SH];
@@ -617,7 +617,11 @@ static void sprite_list(void)
         int y = ((c[0] << 8 | c[1]) & 0x3FF) - 128, sh = (c[2] & 3) + 1, sw = ((c[2] >> 2) & 3) + 1, next = c[3] & 0x7F;
         unsigned e = (unsigned)(q[4] << 8 | q[5]);
         int rawx = (q[6] << 8 | q[7]) & 0x1FF, x = rawx - 128;
-        disp_unstale_range(e & 0x7FF, (unsigned)(sw * sh));   /* (its tiles made from VRAM if they are behind it) */
+        uint32_t art = disp.art_tiles[link];
+        if (art && disp.art_tw[link] != (uint16_t)e) art = 0; /* (the entry is not the one noted) */
+        for (int i = 0; art && i < sw * sh; i++)          /* (and VRAM holds those tiles: uploaded there from the cartridge, nothing written over them since) */
+            if (disp_tile_src((e + (unsigned)i) & 0x7FF) != art + 32u * (uint32_t)i + 1) art = 0;
+        if (!art) disp_unstale_range(e & 0x7FF, (unsigned)(sw * sh));   /* (its tiles made from VRAM if they are behind it; drawn from the cartridge, not needed) */
         int l0 = y < 0 ? 0 : y, l1 = y + sh * 8 < SH ? y + sh * 8 : SH;
         if (l0 < l1) {
             dcount[l0]++; dcount[l1]--;
@@ -628,7 +632,7 @@ static void sprite_list(void)
         }
         if (y < SH && y + sh * 8 > 0 && x < WPX && x + sw * 8 > 0) {
             sp[nsp].x = x; sp[nsp].y = y; sp[nsp].w = sw * 8; sp[nsp].h = sh * 8;
-            sp[nsp].pri = (e >> 15) & 1; sp[nsp].e = e; sp[nsp].link = link;
+            sp[nsp].pri = (e >> 15) & 1; sp[nsp].e = e; sp[nsp].link = link; sp[nsp].art = art;
             nsp++;
         }
         if (!next || next >= total) break;
@@ -662,7 +666,12 @@ static void sprite_list(void)
 /* a sprite's image and mask in its slot: its tiles (down the columns first), flips and palette line;
  * each of its rows written whole (the bytes right of the sprite and the spare word zero), the rows
  * below it not touched (no blit reads them) */
-static inline uint32_t spr_keyof(const struct spr *s) { return (s->e & 0x7FFFu) | (uint32_t)((s->w / 8) << 4 | s->h / 8) << 16; }
+static inline uint32_t spr_keyof(const struct spr *s)
+{
+    if (s->art)                                           /* (from the cartridge: its tile there, the size, the flips and palette line) */
+        return 0x80000000u | ((s->art >> 5) & 0x7FFF) | (uint32_t)((s->w / 8) << 4 | s->h / 8) << 15 | ((s->e >> 11) & 0xFu) << 23;
+    return (s->e & 0x7FFFu) | (uint32_t)((s->w / 8) << 4 | s->h / 8) << 16;
+}
 
 #if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
 #define BE(v) (v)
@@ -674,7 +683,7 @@ static void spr_build(const struct spr *s, int slot)
     if (spr_key[slot].used >= done_before && spr_key[slot].used < pass_no) chip_wait();   /* (drawn by a pass whose blits may be waiting still) */
     for (unsigned i = 0; i < slot_n[slot]; i++) tslot[(slot_t0[slot] + i) & (DISP_TILES - 1)][slot >> 5] &= ~(1u << (slot & 31));
     slot_t0[slot] = (uint16_t)(s->e & 0x7FF);
-    slot_n[slot] = (uint16_t)((s->w / 8) * (s->h / 8));
+    slot_n[slot] = s->art ? 0 : (uint16_t)((s->w / 8) * (s->h / 8));   /* (from the cartridge: no VRAM tile can change it) */
     for (unsigned i = 0; i < slot_n[slot]; i++) tslot[(slot_t0[slot] + i) & (DISP_TILES - 1)][slot >> 5] |= 1u << (slot & 31);
     obj.sprite_builds++;
     /* a row is nine longs of each: the six plane rows of six bytes (the four tile columns' bytes, then
@@ -688,7 +697,9 @@ static void spr_build(const struct spr *s, int slot)
         uint32_t p0 = 0, p1 = 0, p2 = 0, p3 = 0;
         for (int tx = 0; tx < sw; tx++) {
             int col = hf ? sw - 1 - tx : tx, sft = 24 - 8 * tx;
-            uint32_t v = disp.tile[(t0 + (unsigned)(col * sh + (row >> 3))) & 0x7FF][row & 7];
+            uint32_t v;
+            if (s->art) { uint32_t tmp[8]; v = disp_cart_tile(s->art + 32u * (uint32_t)(col * sh + (row >> 3)), tmp)[row & 7]; }
+            else v = disp.tile[(t0 + (unsigned)(col * sh + (row >> 3))) & 0x7FF][row & 7];
             if (hf) v = (uint32_t)rev[v >> 24] << 24 | (uint32_t)rev[(v >> 16) & 0xFF] << 16 | (uint32_t)rev[(v >> 8) & 0xFF] << 8 | rev[v & 0xFF];
             p0 |= (v >> 24) << sft;
             p1 |= ((v >> 16) & 0xFF) << sft;
@@ -782,6 +793,7 @@ static inline void put8(uint8_t *buf, int x, int y, const uint8_t *p6, uint8_t m
 /* one sprite, cookie-cut, from its tiles (they go down the columns first) */
 static void op_sprite_cpu(uint8_t *buf, int b, const struct spr *s)
 {
+    if (s->art) disp_unstale_range(s->e & 0x7FF, (unsigned)((s->w / 8) * (s->h / 8)));   /* (drawn from VRAM here: its tiles made if they are behind it) */
     int sw = s->w / 8, sh = s->h / 8;
     add(done[b], &ndone[b], &full[b], obj.px0 + s->x, (obj.py0 + s->y) & 255, s->w + 8, s->h);
     for (int ty = 0; ty < s->h; ty++) {
@@ -1149,6 +1161,8 @@ void obj_update(void)
     int any_cpu = 0;
     for (int y = 0; y < SH; y++) any_cpu |= cpu_line[y];
     if (any_cpu) {
+        for (int i = 0; i < nsp; i++)                     /* (the lines composed from VRAM: the tiles of the sprites drawn from the cartridge made if behind) */
+            if (sp[i].art) disp_unstale_range(sp[i].e & 0x7FF, (unsigned)((sp[i].w / 8) * (sp[i].h / 8)));
         blit_wait();
         for (int y = 0; y < SH; y++) if (cpu_line[y]) cpu_compose(buf, b, y);
     }

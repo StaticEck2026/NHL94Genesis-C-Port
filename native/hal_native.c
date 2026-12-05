@@ -177,3 +177,5 @@ int native_hal_load(const uint8_t *in, size_t size)
 
 /* a vblank in the middle of the game's work (lockstep: the oracle's lag frames) */
 void native_vblank_now(void) { vblank(0); }
+void hal_sprite_art(uint16_t slot, uint32_t tiles, uint16_t tile_word) { (void)slot; (void)tiles; (void)tile_word; }   /* (the Amiga's note: nothing here) */
+void hal_sprite_art_clear(void) { }

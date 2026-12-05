@@ -39,3 +39,9 @@ void cpu_set_sr(uint16_t sr);                  /* move #sr,sr / move (sp)+,sr: a
 uint32_t io_read32(uint32_t addr);             /* tst.l of the I/O chip's registers ($A10000-$A1001F) */
 uint16_t io_read16(uint32_t addr);             /* tst.w of them */
 void tmss_write(uint32_t v);                   /* move.l to $A14000 (TMSS: 'SEGA' unlocks the VDP) */
+/* Not 68000 operations: the port's note of a sprite-table entry's art, for a platform that draws the
+ * players natively (the Amiga's, amiga/host/hal_core.c); the others ignore it. The entry at slot (in
+ * the table the game is building) shows the cartridge's tiles from address tiles on, as tile_word says
+ * (the entry's own tile word, for the platform to check). Cleared when a table is begun. */
+void hal_sprite_art(uint16_t slot, uint32_t tiles, uint16_t tile_word);
+void hal_sprite_art_clear(void);

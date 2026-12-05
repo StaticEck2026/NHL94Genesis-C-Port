@@ -211,6 +211,7 @@ void setvideo(void)
 {
     while (g.disflags & HI(dfok)) hal_wait_vblank();      /* the last frame is still to go */
     struct Vid v = { dmalist(), satbase(), 1 };
+    hal_sprite_art_clear();                               /* (the port's notes of the entries' art: a new table) */
     updatescroll(&v);
     checkfo(&v);
     checksso(&v);
@@ -525,6 +526,10 @@ void uppads_pd(uint16_t ch, uint16_t slot, const struct RinkObj *pad, struct Vid
     dma_entry(v, src, 0x10, dest);
 }
 
+/* (the port's notes of the entries' art, hal_sprite_art, for rink objects only: other users of addframe2,
+ * the pads among them, have their tiles in VRAM written over by labels after they are sent) */
+static int art_noted;
+
 /* video94.asm:addframe. Project object a3 with find3d, then addframe2. */
 void addframe(struct RinkObj *o, struct Vid *v)
 {
@@ -532,7 +537,9 @@ void addframe(struct RinkObj *o, struct Vid *v)
     int16_t d0 = o->Xpos, d1 = o->Ypos;
     find3d(&d0, &d1, o->Zpos);
     if (d1 == 0x4E20) return;                             /* off screen */
+    art_noted = 1;                                        /* (a rink object: its art the cartridge's, noted for the port) */
     addframe2(d0, d1, &o->head, v);
+    art_noted = 0;
 }
 
 /* video94.asm:addframe2. d0 / d1 = the object's screen position. Queue the sprite tiles of its
@@ -550,7 +557,18 @@ void addframe2(int16_t x, int16_t y, struct SpriteHead *o, struct Vid *v)
     int16_t d5 = (int16_t)(((rd16(a2 + idx + 2) - rd16(a2 + idx)) >> 3) - 1);
     a2 += rd16(a2 + idx);
     uint16_t d3 = 0, prev_tile = 0, prev_count = 0;
+    /* (the port's note of each piece's art, hal_sprite_art: the same sharing of the tiles sent as below,
+     * worked out again every frame from the frame's pieces, so that a frame not sent again has it too:
+     * a piece inside the tiles sent before it shows those, from the first of them) */
+    uint16_t n_d3 = 0, n_tile = 0, n_count = 0, n_src = 0;
     for (; d5 >= 0; d5--, a2 += 8) {
+        {
+            uint16_t tile = rd16(a2 + 4), count = rom_ptr(SYM_sizetab)[a2[7]];
+            int dup = !((int16_t)count > (int16_t)n_count) && !((int16_t)tile < (int16_t)n_tile) && (int16_t)(n_tile + n_count - tile - count) >= 0;
+            if (!dup) { n_d3 = (uint16_t)(n_d3 + n_count); n_src = tile; }
+            n_tile = tile;
+            n_count = count;
+        }
         if (fr != o->oldframe) {
             if (d5 == 0) o->oldframe = fr;
             uint16_t tile = rd16(a2 + 4);
@@ -583,6 +601,7 @@ void addframe2(int16_t x, int16_t y, struct SpriteHead *o, struct Vid *v)
         if ((o->attribute & 1) && (t & 0x4000)) t |= 0x2000;   /* team 2 colours */
         t |= o->VRoffs[d5];
         t += o->VRchar;
+        if (art_noted && o->VRoffs[d5] == (uint8_t)n_d3) hal_sprite_art((uint16_t)((v->sat - satbase()) >> 3), ART(Spritetiles) + ((uint32_t)n_src << 5), t);
         sat_entry(v, (uint16_t)(y + yy), a2[7], t, (uint16_t)(x + xx));
     }
     o->attribute = attr_saved;

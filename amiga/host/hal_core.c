@@ -119,12 +119,23 @@ static const uint8_t *dma_source(uint32_t a, uint32_t *bytes_left)
 /* a DMA from the 68000's memory: the words the game names, cartridge or work RAM. VRAM targets with an
  * auto-increment of 2 at an even address go to the display backend as blocks (plat_vram_block); the
  * rest word by word, as the VDP takes them */
+/* the game's notes of its sprite table's art (src/hal.h hal_sprite_art), handed to the display when
+ * the table is sent (a DMA into the sprite table's place) */
+static uint32_t art_tiles[80];
+static uint16_t art_tw[80];
+void hal_sprite_art(uint16_t slot, uint32_t tiles, uint16_t tile_word) { if (slot < 80) { art_tiles[slot] = tiles; art_tw[slot] = tile_word; } }
+void hal_sprite_art_clear(void) { memset(art_tiles, 0, sizeof art_tiles); }
+
 static void dma_68k(void)
 {
     uint32_t n = dma_length();
     uint32_t bank = (uint32_t)(core.reg[23] & 0x7F) << 17;
     uint32_t src = (uint32_t)(core.reg[22] << 8 | core.reg[21]) << 1;
     core.dmas++;
+    if ((core.code & 0x0F) == 0x01) {                     /* (into the sprite table's place: its art notes go with it) */
+        uint32_t sat = (uint32_t)(core.reg[5] & 0x7F) << 9, a = core.addr;
+        if (a < sat + 640 && a + 2 * n > sat) plat_sprite_art(art_tiles, art_tw);
+    }
     while (n) {
         uint32_t avail = 0;
         const uint8_t *p = ((core.code & 0x0F) == 0x01 && core.reg[15] == 2 && !(core.addr & 1)) ? dma_source(bank | src, &avail) : 0;

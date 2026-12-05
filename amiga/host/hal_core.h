@@ -34,6 +34,7 @@ void plat_frame_done(long frame);                 /* at each game-loop wait, bef
 uint16_t plat_buttons(int pad, long handshake);   /* a pad's buttons (MDRT_PAD_* bits) for the next frame */
 void plat_vram_byte(uint16_t addr, uint8_t b);    /* a VRAM byte the game wrote: the display backend */
 void plat_vram_block(uint16_t addr, const uint8_t *src, uint32_t words);   /* a DMA's words to VRAM at an even address, in order */
+void plat_sprite_art(const uint32_t *tiles, const uint16_t *tile_word);   /* the sprite table is being sent: its entries' art as the game noted it (hal_sprite_art; 80 entries, 0: none) */
 void plat_vram_word(uint16_t addr, uint16_t w);   /* one word to VRAM at an even address (high byte first) */
 void plat_vram_long(uint16_t addr, uint32_t v);   /* two words in a row at an even address (auto-increment 2) */
 void plat_vram_fill(uint16_t addr, uint8_t b, uint32_t n, uint8_t step);   /* a VRAM fill: byte k of n goes to (addr + k * step) ^ 1 */

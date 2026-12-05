@@ -69,6 +69,10 @@ static void reseed(int k)
  * is the same as before at once (the game sends the players' frames every pass, about half of them
  * unchanged). Written where the tile cache changes (put, tile_word, cell_word), so it is VRAM */
 static uint8_t vraw[0x10000];
+/* each VRAM tile's source: the cartridge offset + 1 of the tile a tile-aligned upload from the cartridge
+ * put there, 0 once anything else writes to it (the sprites drawn from the cartridge are checked against it) */
+static uint32_t vsrc[0x10000 / 32];
+uint32_t disp_tile_src(unsigned t) { return vsrc[t & 0x7FF]; }
 
 /* tiles whose planar rows are behind VRAM (vraw): the sprite table's area, which the game sends every
  * pass and nothing reads as tiles (I-9). A stale tile is made again from vraw before anything reads or
@@ -107,6 +111,7 @@ void disp_reset(void)
 {
     memset(&disp, 0, sizeof disp);
     memset(vraw, 0, sizeof vraw);
+    memset(vsrc, 0, sizeof vsrc);
     memset(tstale, 0, sizeof tstale);
     disp_any_stale = 0;
     disp_stale_lo = DISP_TILES; disp_stale_hi = 0;
@@ -176,6 +181,7 @@ static void put(uint16_t a, uint8_t b)
     if (now == *row) return;                              /* the same byte again changes nothing else */
     *row = now;
     vraw[a] = b;
+    vsrc[a >> 5] = 0;
     d->tile_dirty[a >> 8] |= (uint8_t)(1 << ((a >> 5) & 7)); d->tile_dirty_b[a >> 8] |= (uint8_t)(1 << ((a >> 5) & 7)); d->any_tile_dirty_b = 1; d->tile_dirty_s[a >> 8] |= (uint8_t)(1 << ((a >> 5) & 7)); d->any_tile_dirty_s = 1;
     d->any_tile_dirty = 1;
     if (off < d->sprites_size) { d->spr[off] = b; d->sprites_dirty = 1; }
@@ -215,6 +221,7 @@ static inline void tile_word(uint16_t a, uint16_t w)
     *row = now;
     vraw[a] = (uint8_t)(w >> 8);
     vraw[(uint16_t)(a + 1)] = (uint8_t)w;
+    vsrc[a >> 5] = 0;
     disp.tile_dirty[a >> 8] |= (uint8_t)(1 << ((a >> 5) & 7)); disp.tile_dirty_b[a >> 8] |= (uint8_t)(1 << ((a >> 5) & 7)); disp.any_tile_dirty_b = 1; disp.tile_dirty_s[a >> 8] |= (uint8_t)(1 << ((a >> 5) & 7)); disp.any_tile_dirty_s = 1;
     disp.any_tile_dirty = 1;
     disp.tile_bytes_written += 2;
@@ -232,6 +239,7 @@ static void sprite_word(uint16_t a, uint16_t w)
         if (d->spr[off] == hi && d->spr[off + 1] == lo) return;   /* (the table mirrors VRAM: the tile cache holds these bytes already) */
         d->spr[off] = hi; d->spr[off + 1] = lo; d->sprites_dirty = 1;
         vraw[a] = hi; vraw[(uint16_t)(a + 1)] = lo;       /* (its tile made again only if something reads it as one) */
+        vsrc[a >> 5] = 0;
         unsigned t = (unsigned)(a >> 5);
         tstale[t >> 3] |= (uint8_t)(1 << (t & 7));
         disp_any_stale = 1;
@@ -255,6 +263,7 @@ static void cell_word(uint16_t a, uint16_t w)
     *row = now;
     vraw[a] = (uint8_t)(w >> 8);
     vraw[(uint16_t)(a + 1)] = (uint8_t)w;
+    vsrc[a >> 5] = 0;
     d->tile_dirty[a >> 8] |= (uint8_t)(1 << ((a >> 5) & 7)); d->tile_dirty_b[a >> 8] |= (uint8_t)(1 << ((a >> 5) & 7)); d->any_tile_dirty_b = 1; d->tile_dirty_s[a >> 8] |= (uint8_t)(1 << ((a >> 5) & 7)); d->any_tile_dirty_s = 1;
     d->any_tile_dirty = 1;
     int table = 0;
@@ -318,6 +327,11 @@ static uint8_t tc_made[0x100000 / 32 / 8 + 32];
 void disp_cartridge(const uint8_t *rom, uint32_t size) { cart = rom; cart_size = size > 0x100000 ? 0x100000 : size; }
 /* a block of the tile cache made ahead (the asset pack's TILE chunk: rows as big-endian planar longs):
  * every tile of it made. Kept by the caller for as long as the cache is used */
+void disp_sprite_art(const uint32_t *tiles, const uint16_t *tile_word)
+{
+    memcpy(disp.art_tiles, tiles, sizeof disp.art_tiles);
+    memcpy(disp.art_tw, tile_word, sizeof disp.art_tw);
+}
 void disp_tile_block(unsigned b, unsigned ph, const uint8_t *rows)
 {
     if (b >= sizeof tc_phase || ph > 31) return;
@@ -349,6 +363,19 @@ static const uint32_t *tile_planar(uint32_t off)          /* off: inside the car
     return rows;
 }
 
+/* a tile of the cartridge at off (32 bytes, even) as the display's planar rows: from the tile cache when
+ * it has the tile's block in its phase, else made into tmp */
+const uint32_t *disp_cart_tile(uint32_t off, uint32_t tmp[8])
+{
+    const uint32_t *rows = off + 32 <= cart_size ? tile_planar(off) : 0;
+    if (rows) return rows;
+    for (int r = 0; r < 8; r++) {
+        const uint8_t *p = cart + ((off + 4u * (uint32_t)r) & 0xFFFFF);
+        tmp[r] = (c2p[p[0]] | c2p[p[1]] >> 2) | ((c2p[p[2]] | c2p[p[3]] >> 2) >> 4);
+    }
+    return tmp;
+}
+
 /* the whole sprite table in one block (the game sends it every pass): an entry at a time, those the same
  * as before (and as latched) skipped; the others into the mirrors and VRAM's raw copy, their tiles stale
  * (sprite_word's work for each word, eight bytes at a time). -> 0: not such a block */
@@ -367,6 +394,7 @@ static int sat_block(uint16_t a, const uint8_t *src, uint32_t words)
             d->sprites_dirty = 1;
             uint16_t va = (uint16_t)(d->sprites + o);
             memcpy(&vraw[va], src, 8);                    /* (a tile is 32 bytes: an entry is in one) */
+            vsrc[va >> 5] = 0;
             unsigned t = va >> 5;
             tstale[t >> 3] |= (uint8_t)(1 << (t & 7));
             disp_any_stale = 1;
@@ -394,6 +422,7 @@ void disp_vram_block(uint16_t a, const uint8_t *src, uint32_t words)
                 disp.tile_bytes_written += 32;
             }
             memcpy(&vraw[a], src, 32);
+            vsrc[a >> 5] = (uint32_t)(src - cart) + 1;
             disp.tiles_cached++;
             src += 32;
             a = (uint16_t)(a + 32);
