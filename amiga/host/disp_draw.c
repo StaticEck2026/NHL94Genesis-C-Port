@@ -30,6 +30,10 @@ static uint8_t covered[DRAW_LINES][CW];
 static uint16_t prev_hs[DRAW_LINES][2];                  /* (the scroll before this update, when plane B moved: where its changed cells were) */
 static struct { int16_t x, y, w, h; } box[2][80];        /* the sprites' places on screen: this update's and the last's */
 static int boxes[2], first = 1;
+/* a whole picture drawn ahead into a second set of planes over passes not drawn (verify.c, SKIP),
+ * the last picture staying up; shown, the two sets change places (draw.plane is the one shown) */
+static uint8_t *back[6];
+static int have_back, bg_on;
 static uint8_t rev[256];                                  /* a byte's bits in the other order (a horizontally flipped tile) */
 static uint32_t hi_mask[8], lo_mask[8];                   /* per byte: the bits a shift by s keeps, from the first cell and the second */
 
@@ -376,7 +380,7 @@ static void draw_line(int y, const uint8_t *want, int cw)
 {
     int sprites = 0;
     for (int i = 0; i < boxes[1] && !sprites; i++) sprites = y >= box[1][i].y && y < box[1][i].y + box[1][i].h;
-    draw_line_to(y, want, cw, draw.plane, (uint32_t)y * DRAW_STRIDE, sprites);
+    draw_line_to(y, want, cw, bg_on ? back : draw.plane, (uint32_t)y * DRAW_STRIDE, sprites);
 }
 
 /* a whole line, composed eight pixels at a time, into six planes of the caller's (disp_obj.c's
@@ -524,11 +528,11 @@ static int used_tile_dirty(void)
 void draw_invalidate(void) { first = 1; }
 int disp_compose_line(int line, uint8_t *out) { compose_line_slow(line, out); return 0; }
 
-void draw_update(void)
+static void draw_mark(void)
 {
     struct disp *d = &disp;
     disp_unstale_used();                                  /* (the sprite table's tiles, behind VRAM: made again if a cell names one) */
-    int cw = d->width / 8, all = first || d->layout_dirty || (d->reg[11] & 4), b_was_moved = 0;
+    int all = first || d->layout_dirty || (d->reg[11] & 4), b_was_moved = 0;
     draw.updates++;
     /* the scroll: the lines whose scroll changed since they were drawn (a vertical scroll moves them all) */
     if (!all && d->scroll_dirty) {
@@ -614,16 +618,57 @@ void draw_update(void)
                 if (tile_is_dirty(d->cell[2][cy * d->win_w + cx])) mark(cx * 8, cy * 8, 8, 8);
     }
     if (all) { memset(dirty, 1, sizeof dirty); memset(line_dirty, 1, sizeof line_dirty); draw.full_updates++; }
-    for (int y = 0; y < DRAW_LINES; y++) {
-        if (!line_dirty[y]) continue;
-        draw_line(y, dirty[y], cw);
-        for (int b = 0; b < cw; b++) { draw.cells_drawn += dirty[y][b]; dirty[y][b] = 0; }
-        line_dirty[y] = 0;
-    }
     memset(d->tile_dirty, 0, sizeof d->tile_dirty);
     memset(d->cell_dirty, 0, sizeof d->cell_dirty);
     d->any_tile_dirty = d->any_cell_dirty = d->layout_dirty = d->sprites_dirty = d->scroll_dirty = 0;
     d->layout_regs = 0;
     d->plane_dirty[0] = d->plane_dirty[1] = d->plane_dirty[2] = 0;
     first = 0;
+}
+
+static int draw_lines(int (*more)(void))                  /* the marked lines drawn (more, if given: asked after each) */
+{
+    int cw = disp.width / 8;
+    for (int y = 0; y < DRAW_LINES; y++) {
+        if (!line_dirty[y]) continue;
+        draw_line(y, dirty[y], cw);
+        for (int b = 0; b < cw; b++) { draw.cells_drawn += dirty[y][b]; dirty[y][b] = 0; }
+        line_dirty[y] = 0;
+        if (more && !more()) return 0;
+    }
+    return 1;
+}
+
+void draw_update(void)
+{
+    draw_mark();
+    draw_lines(0);
+    if (bg_on) {                                          /* (drawn ahead: shown now, the other set spare) */
+        for (int k = 0; k < 6; k++) { uint8_t *t = draw.plane[k]; draw.plane[k] = back[k]; back[k] = t; }
+        bg_on = 0;
+        draw.ahead++;
+    }
+}
+
+void draw_set_back(uint8_t *const planes[6])
+{
+    have_back = planes != 0;
+    bg_on = 0;
+    for (int k = 0; k < 6; k++) back[k] = planes ? planes[k] : 0;
+}
+static int full_waits(void) { return first || disp.layout_dirty || (disp.reg[11] & 4); }
+int draw_pending(void)
+{
+    if (!have_back) return 0;
+    if (!bg_on) return full_waits() ? DRAW_LINES : 0;
+    int n = 0;
+    for (int y = 0; y < DRAW_LINES; y++) n += line_dirty[y];
+    return n;
+}
+void draw_background(int (*more)(void))
+{
+    if (!have_back || (!bg_on && !full_waits())) return;
+    bg_on = 1;
+    draw_mark();                                          /* (the first time: all of it; then what changed since) */
+    draw_lines(more);
 }

@@ -138,6 +138,7 @@ static uint32_t draw_wait_total;
 static ULONG due_first, ideal_ticks;                    /* (SKIP: the clock at the first pass, and the vblanks the passes are due: one each, or as many as their own logic took) */                       /* (D-2: the passes counted by CIA-B timer A at the Genesis rate, not by the beam) */
 static uint32_t obj_lines(void) { return (uint32_t)screen_lines(); }   /* (disp_obj.c's clock: raster lines) */
 static inline ULONG clock_now(void) { return paced ? pace_count : vb_count; }
+#define DRAW_HEAVY 48                                     /* (the composed lines a picture drawn ahead may still wait on: a few frames' drawing) */
 #define OBJ_HEAVY 96                                      /* (the rink's cells on the screen a picture may wait on: about one cell row and a half) */
 /* the cartridge in segments (amiga/tools/mem_be.py's rom_ptr, amiga/tools/mksegs.py's cuts): where each
  * 256-byte block is kept, and how many blocks after it lie in the same buffer. From a dump or the asset
@@ -305,6 +306,7 @@ static int obj_slots;                            /* (the sprite image slots: 128
 static int sound_on;                             /* (SHOW: sound.c plays the game's sound on Paula) */             /* (SHOW: the scrolled scene's bitmaps in Chip RAM; the window for the planes' hash) */
 static struct spike { long frame; uint32_t lines, rebuild, rink, a, redo, rb, ph[6], wait, cells, acells, blits; } spikes[12];   /* (SHOW: the drawings over 3 frames, by part) */
 static int n_spike;
+static UBYTE *draw_back;                         /* (the second set of composed planes, with Fast RAM) */
 static int was_obj;                          /* (SHOW: each pass's logic and drawing in raster lines, for NAME.drw) */                   /* (SHOW: the time base is the beam, raster lines; the E clock stops while the machine is taken) */
 static long line_ns(void) { return screen_pal ? 64000 : 63556; }
 #define OVER_MAX 4096
@@ -370,11 +372,16 @@ void plat_frame_done(long frame)
          * again, a window's move) is not drawn: the cells are made while the pass has time, over the
          * passes that follow if need be, the last picture staying up (disp_obj.c obj_pending) */
         if (drawn && K->skip && objmode && obj_pending() > OBJ_HEAVY) { drawn = 0; R->deferred++; }
+        if (drawn && K->skip && !objmode && undrawn_run < 60 && draw_pending() > DRAW_HEAVY) { drawn = 0; R->deferred++; }   /* (at most a second: then drawn whole) */
         static uint32_t draw_waits;                       /* (the blitter waits inside the drawing, against those of the check after it) */
         uint32_t w0 = blit_wait_time;
         if (!drawn) {                                     /* (a pass not drawn: its time left goes to the next picture's work, the rink's cells and plane A's) */
             R->skipped++;
             if (K->skip && !passing && objmode && (was_obj || obj_rebuild_waits()) && clock_now() < next_due) { bg_due = next_due; obj_background(bg_more); }
+            else if (K->skip && !passing && !objmode && clock_now() < next_due) {   /* (a whole composed picture to come: drawn ahead into the second set of planes) */
+                if (was_obj) { obj_leave(); draw_invalidate(); was_obj = 0; }
+                bg_due = next_due; draw_background(bg_more);
+            }
         }
         else if (objmode) {
             struct obj o0 = obj;
@@ -391,6 +398,7 @@ void plat_frame_done(long frame)
         else {
             if (was_obj) { obj_leave(); draw_invalidate(); was_obj = 0; }
             draw_update();
+            for (int k = 0; k < 6; k++) screen_plane[k] = draw.plane[k];   /* (a picture drawn ahead: the other set shown now) */
         }
         screen_dbg[5] = 2;
         ULONG t2 = screen_lines();
@@ -623,6 +631,11 @@ static void run_one(void)
         disp_cartridge(rom_ptr(0), ROM_SIZE);                  /* (I-9: its tiles converted once) */
         if (K->tiles) pack_tiles_each(K->tiles, K->tiles_len, disp_tile_block);   /* (the asset pack's tiles, converted already) */
         draw_reset(screen_plane);
+        draw_back = NULL;
+        if (K->skip && CALL(SysBase, LVO_AvailMem, REG(D1, MEMF_FAST)) != 0) {   /* (with Fast RAM: a second set of planes, whole composed pictures drawn ahead; 53 KB of Chip RAM) */
+            draw_back = (UBYTE *)CALL(SysBase, LVO_AllocMem, REG(D0, 6 * SCREEN_PLANE_BYTES), REG(D1, MEMF_CHIP | MEMF_CLEAR));
+            if (draw_back) { uint8_t *const bp[6] = { draw_back, draw_back + SCREEN_PLANE_BYTES, draw_back + 2 * SCREEN_PLANE_BYTES, draw_back + 3 * SCREEN_PLANE_BYTES, draw_back + 4 * SCREEN_PLANE_BYTES, draw_back + 5 * SCREEN_PLANE_BYTES }; draw_set_back(bp); }
+        }
         /* (in three blocks, not one: a 2 MB machine's Chip RAM has no 789 KB in one piece; without Fast RAM,
          * 64 sprite image slots, 144 KB less: the same pictures, amiga/tools/halcheck.sh HALCHECK_SLOTS=64) */
         int lean = CALL(SysBase, LVO_AvailMem, REG(D1, MEMF_FAST)) == 0;
@@ -689,6 +702,7 @@ static void run_one(void)
         sound_on = 0;
         if (K->dbg) K->dbg[5] = 15;
         if (snd_chip) CALL(SysBase, LVO_FreeMem, REG(A1, snd_chip), REG(D0, snd_bytes));
+        if (draw_back) { draw_set_back(NULL); CALL(SysBase, LVO_FreeMem, REG(A1, draw_back), REG(D0, 6 * SCREEN_PLANE_BYTES)); draw_back = NULL; }
         snd_chip = NULL;
         if (obj_chip) {
             CALL(SysBase, LVO_FreeMem, REG(A1, obj_spr), REG(D0, OBJ_SPR_BYTES(obj_slots)));

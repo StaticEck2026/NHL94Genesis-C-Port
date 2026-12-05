@@ -410,9 +410,17 @@ void plat_frame_done(long frame)
     skipped = getenv("HALCHECK_SKIP") && (lcg >> 16) % (uint32_t)atoi(getenv("HALCHECK_SKIP")) != 0;
     /* (as verify.c's SKIP: a pass whose picture waits on much is not drawn, and a pass not drawn does
      * some of the next picture's work, here a random amount of it) */
+    static int undrawn;
     if (!skipped && getenv("HALCHECK_SKIP") && objmode && obj_pending() > 96) skipped = 1;
+    if (!skipped && getenv("HALCHECK_SKIP") && !objmode && undrawn < 60 && draw_pending() > 48) skipped = 1;
+    undrawn = skipped ? undrawn + 1 : 0;
     if (skipped) {
-        if (objmode && (was_obj || obj_rebuild_waits())) { bg_budget = (int)((lcg >> 8) % 24u); obj_background(bg_more); }
+        bg_budget = (int)((lcg >> 8) % 24u);
+        if (objmode && (was_obj || obj_rebuild_waits())) obj_background(bg_more);
+        else if (!objmode) {
+            if (was_obj) { obj_leave(); draw_invalidate(); was_obj = 0; }
+            draw_background(bg_more);
+        }
     }
     else if (objmode) { obj_update(); was_obj = 1; n_obj++; }
     else {
@@ -592,6 +600,9 @@ int main(int argc, char **argv_in)
     static uint8_t planes[6][DRAW_PLANE_BYTES];
     uint8_t *const pp[6] = { planes[0], planes[1], planes[2], planes[3], planes[4], planes[5] };
     draw_reset(pp);
+    static uint8_t planes2[6][DRAW_PLANE_BYTES];          /* (HALCHECK_SKIP: whole composed pictures drawn ahead, as verify.c with Fast RAM) */
+    uint8_t *const pp2[6] = { planes2[0], planes2[1], planes2[2], planes2[3], planes2[4], planes2[5] };
+    if (getenv("HALCHECK_SKIP")) draw_set_back(pp2);
     static uint8_t objchip[OBJ_CHIP_BYTES];
     if (getenv("HALCHECK_SLOTS"))                         /* (fewer sprite image slots, as a machine without Fast RAM has: the same pictures) */
         obj_reset_parts(objchip, objchip + OBJ_BUF_BYTES, objchip + OBJ_BUF_BYTES + OBJ_A_BYTES, atoi(getenv("HALCHECK_SLOTS")));
@@ -620,7 +631,7 @@ int main(int argc, char **argv_in)
                       (double)obj.rink_cells / n_obj, (double)obj.sprite_builds / n_obj, (double)obj.a_cells / n_obj);
     if (n_obj) printf("; words: restore %.0f, recut %.0f, plane A %.0f, sprites %.0f", (double)obj.w_restore / n_obj, (double)obj.w_recut / n_obj, (double)obj.w_a / n_obj, (double)obj.w_sprite / n_obj);
     printf(")");
-    printf(" (%u screen cells drawn in %u updates, %u of them whole screens; line bytes %u planar (%u by the wide path), %u a pixel at a time; %u tiles from the cartridge's converted cache)", draw.cells_drawn, draw.updates, draw.full_updates, draw.bytes_fast, draw.bytes_wide, draw.bytes_slow, disp.tiles_cached);
+    printf(" (%u screen cells drawn in %u updates, %u of them whole screens, %u drawn ahead; line bytes %u planar (%u by the wide path), %u a pixel at a time; %u tiles from the cartridge's converted cache)", draw.cells_drawn, draw.updates, draw.full_updates, draw.ahead, draw.bytes_fast, draw.bytes_wide, draw.bytes_slow, disp.tiles_cached);
     if (getenv("HALCHECK_WHY")) for (int i = 0; i < 26; i++) if (disp.why[i]) printf(" why[%d]=%u", i, disp.why[i]);
     printf(" (DMAs %u, fills %u, VRAM copies %u, VRAM reads %u, sound commands %u, restarts %u, other $96 %u)\n",
            core.dmas, core.fills, core.copies, core.vram_reads, core.commands, core.restarts, core.odd_targets);
