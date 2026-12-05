@@ -586,7 +586,9 @@ int main(int argc, char **argv_in)
     uint8_t *const pp[6] = { planes[0], planes[1], planes[2], planes[3], planes[4], planes[5] };
     draw_reset(pp);
     static uint8_t objchip[OBJ_CHIP_BYTES];
-    obj_reset(objchip);
+    if (getenv("HALCHECK_SLOTS"))                         /* (fewer sprite image slots, as a machine without Fast RAM has: the same pictures) */
+        obj_reset_parts(objchip, objchip + OBJ_BUF_BYTES, objchip + OBJ_BUF_BYTES + OBJ_A_BYTES, atoi(getenv("HALCHECK_SLOTS")));
+    else obj_reset(objchip);
     if (!setjmp(done)) run68k(Start);
     if (out) fclose(out);
     if (intent_out) fclose(intent_out);

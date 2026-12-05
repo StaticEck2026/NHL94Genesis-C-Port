@@ -213,11 +213,22 @@ static int seg_load(int i)
     if (S->resident > S->peak) S->peak = S->resident;
     return 1;
 }
+static void memlog(const char *where)                     /* (Chip RAM budget, amiga/notes/chip_budget.md: what is free where) */
+{
+    logf_("memory %s: %lu KB free, the largest block %lu KB\n", where, (unsigned long)(CALL(SysBase, LVO_AvailMem, REG(D1, MEMF_ANY)) >> 10),
+          (unsigned long)(CALL(SysBase, LVO_AvailMem, REG(D1, MEMF_ANY | MEMF_LARGEST)) >> 10));
+}
 const uint8_t *rom_blk_in(uint32_t blk)
 {
     int i = K->segs ? seg_of(blk) : 0;
     if (K->segs && (K->segs->buf[i] || seg_load(i))) { seg_map(i); return rom_blk[blk]; }
     logf_("ROM: $%05lx: %s\n", (unsigned long)(blk << 8), K->segs ? "its segment could not be read (the disk, or not enough memory)" : "read but not kept");
+    if (K->segs) {
+        int m = 0;
+        for (int k = 0; k < ROM_SEGS; k++) m += K->segs->mapped[k];
+        logf_("ROM: segment %d, %lu bytes; %lu KB kept in %d segments read this round; ", i, (unsigned long)seg_len(i), (unsigned long)(K->segs->resident >> 10), m);
+        memlog("then");
+    }
     rom_bad_address(blk << 8);
 }
 static void segs_pass_end(void)                          /* (short of memory: every segment let go of, kept until room is needed) */
@@ -289,7 +300,8 @@ static ULONG draw_hist[2][8];                             /* (SKIP: the last pic
 static unsigned draw_hpos[2], undrawn_run;
 static int bg_more(void) { return clock_now() < bg_due; }   /* (the pass has time left: the next one not due yet) */
 static uint16_t *times;
-static UBYTE *obj_chip, *win_planes, *snd_chip;
+static UBYTE *obj_chip, *obj_a, *obj_spr, *win_planes, *snd_chip;
+static int obj_slots;                            /* (the sprite image slots: 128, 64 without Fast RAM) */
 static int sound_on;                             /* (SHOW: sound.c plays the game's sound on Paula) */             /* (SHOW: the scrolled scene's bitmaps in Chip RAM; the window for the planes' hash) */
 static int was_obj;                          /* (SHOW: each pass's logic and drawing in raster lines, for NAME.drw) */                   /* (SHOW: the time base is the beam, raster lines; the E clock stops while the machine is taken) */
 static long line_ns(void) { return screen_pal ? 64000 : 63556; }
@@ -461,6 +473,7 @@ void plat_sound_reset(int running) { if (sound_on) sound_reset(running); if (K->
 void plat_psg(uint8_t v) { if (sound_on) sound_psg(v); if (K->audio) sndcmd_psg(v); }
 
 static void stopped(const char *why) { (void)why; R->aborted = 2; longjmp(stop, 1); }
+static int log_if_taken(const char *s) { if (!machine_taken) return 0; logs(s); return 1; }   /* (fprintf and the rest while the machine is taken: to the log) */
 
 /* the game powered on: the program's data and BSS as LoadSeg left them, the constructors again */
 static void power_on(void)
@@ -472,6 +485,7 @@ static void power_on(void)
     DOSBase = k->dos;
     for (void (**c)(void) = __init_array_start; c < __init_array_end; c++) (*c)();
     libc_abort_hook = stopped;
+    libc_write_hook = log_if_taken;
 }
 
 static int parse_script(char *t)
@@ -579,18 +593,33 @@ static void run_one(void)
         if (K->skip && !paced) logf_("%s: pacing: CIA-B timer A is not free; the passes follow the beam\n", t->name);
         if (!screen_open(K->pal, K->profile)) { logf_("%s: SHOW: not enough Chip RAM for the screen\n", t->name); R->aborted = 3; return; }
         machine_taken = 1;                                /* (at once: the log not to the Shell, a segment read with the machine lent back) */
+        memlog("the screen taken");
         disp_reset();
         disp_cartridge(rom_ptr(0), ROM_SIZE);                  /* (I-9: its tiles converted once) */
         if (K->tiles) pack_tiles_each(K->tiles, K->tiles_len, disp_tile_block);   /* (the asset pack's tiles, converted already) */
         draw_reset(screen_plane);
-        obj_chip = (UBYTE *)CALL(SysBase, LVO_AllocMem, REG(D0, OBJ_CHIP_BYTES), REG(D1, MEMF_CHIP | MEMF_CLEAR));
-        win_planes = malloc(6 * DRAW_PLANE_BYTES);
-        if (obj_chip) { obj_reset(obj_chip); blit_async(1); obj_clock = obj_lines; blit_clock = obj_lines; }
-        else logf_("%s: SHOW: no Chip RAM for the scrolled scene; every picture composed\n", t->name);
+        /* (in three blocks, not one: a 2 MB machine's Chip RAM has no 789 KB in one piece; without Fast RAM,
+         * 64 sprite image slots, 144 KB less: the same pictures, amiga/tools/halcheck.sh HALCHECK_SLOTS=64) */
+        int lean = CALL(SysBase, LVO_AvailMem, REG(D1, MEMF_FAST)) == 0;
+        obj_slots = lean ? 64 : OBJ_SPR_SLOTS;
+        obj_chip = (UBYTE *)CALL(SysBase, LVO_AllocMem, REG(D0, OBJ_BUF_BYTES), REG(D1, MEMF_CHIP | MEMF_CLEAR));
+        obj_a = obj_chip ? (UBYTE *)CALL(SysBase, LVO_AllocMem, REG(D0, OBJ_A_BYTES), REG(D1, MEMF_CHIP | MEMF_CLEAR)) : NULL;
+        obj_spr = obj_a ? (UBYTE *)CALL(SysBase, LVO_AllocMem, REG(D0, OBJ_SPR_BYTES(obj_slots)), REG(D1, MEMF_CHIP | MEMF_CLEAR)) : NULL;
+        if (!obj_spr) {
+            if (obj_a) CALL(SysBase, LVO_FreeMem, REG(A1, obj_a), REG(D0, OBJ_A_BYTES));
+            if (obj_chip) CALL(SysBase, LVO_FreeMem, REG(A1, obj_chip), REG(D0, OBJ_BUF_BYTES));
+            obj_chip = obj_a = NULL;
+        }
+        win_planes = K->play ? NULL : malloc(6 * DRAW_PLANE_BYTES);   /* (only for the planes' hash: none in PLAY) */
+        if (obj_chip) { obj_reset_parts(obj_chip, obj_a, obj_spr, obj_slots); blit_async(1); obj_clock = obj_lines; blit_clock = obj_lines; }
+        else logf_("%s: SHOW: no Chip RAM for the scrolled scene (%lu KB in three blocks; %lu KB free, the largest block %lu KB); every picture composed\n", t->name,
+                   (unsigned long)((OBJ_BUF_BYTES + OBJ_A_BYTES + OBJ_SPR_BYTES(obj_slots)) >> 10), (unsigned long)(CALL(SysBase, LVO_AvailMem, REG(D1, MEMF_CHIP)) >> 10),
+                   (unsigned long)(CALL(SysBase, LVO_AvailMem, REG(D1, MEMF_CHIP | MEMF_LARGEST)) >> 10));
         was_obj = 0;
         /* (the sample cache: 256 KB of Chip RAM, 128 KB on a machine without Fast RAM, the Audio bucket of
          * amiga/notes/chip_budget.md: the PCM in play converted, the FM waveforms) */
-        snd_bytes = CALL(SysBase, LVO_AvailMem, REG(D1, MEMF_FAST)) ? SOUND_CHIP_BYTES : SOUND_CHIP_BYTES / 2;
+        snd_bytes = lean ? SOUND_CHIP_BYTES / 4 : SOUND_CHIP_BYTES;   /* (64 KB without Fast RAM: the cartridge's segments need the room) */
+        disp_tile_cache_max = lean ? 8 : 0x7FFF;          /* (the tile cache: 64 KB at most without Fast RAM) */
         snd_chip = (UBYTE *)CALL(SysBase, LVO_AllocMem, REG(D0, snd_bytes), REG(D1, MEMF_CHIP | MEMF_CLEAR));
         sound_on = snd_chip && sound_start(snd_chip, snd_bytes, K->rom);
         sound_waves(K->waves);
@@ -629,18 +658,30 @@ static void run_one(void)
         paced = 0;
         if (K->dbg) K->dbg[5] = 11;
         machine_taken = 0;
-        if (K->play && core.sram_dirty) {
-            if (libc_save("PROGDIR:NHL94.sav", core.sram, sizeof core.sram)) logf_("save RAM: NHL94.sav written\n");
-            else logf_("save RAM: NHL94.sav could not be written (a write-protected disk?)\n");
-        }
+        if (K->dbg) K->dbg[5] = 17;
+        if (K->dbg) K->dbg[5] = 14;   /* (after the save RAM) */
         if (sound_on) audio_stop();
         sound_on = 0;
+        if (K->dbg) K->dbg[5] = 15;
         if (snd_chip) CALL(SysBase, LVO_FreeMem, REG(A1, snd_chip), REG(D0, snd_bytes));
         snd_chip = NULL;
-        if (obj_chip) CALL(SysBase, LVO_FreeMem, REG(A1, obj_chip), REG(D0, OBJ_CHIP_BYTES));
-        obj_chip = NULL;
+        if (obj_chip) {
+            CALL(SysBase, LVO_FreeMem, REG(A1, obj_spr), REG(D0, OBJ_SPR_BYTES(obj_slots)));
+            CALL(SysBase, LVO_FreeMem, REG(A1, obj_a), REG(D0, OBJ_A_BYTES));
+            CALL(SysBase, LVO_FreeMem, REG(A1, obj_chip), REG(D0, OBJ_BUF_BYTES));
+        }
+        obj_chip = obj_a = obj_spr = NULL;
         free(win_planes);
         win_planes = NULL;
+        if (K->dbg) K->dbg[5] = 16;
+        if (K->play && core.sram_dirty) {                 /* (after the screen's memory is given back; no requester if it cannot be written) */
+            void **winptr = (void **)((UBYTE *)CALL(SysBase, LVO_FindTask, REG(A1, 0)) + 184);
+            void *saved_win = *winptr;
+            *winptr = (void *)-1;
+            int ok = libc_save("PROGDIR:NHL94.sav", core.sram, sizeof core.sram);
+            *winptr = saved_win;
+            logf_(ok ? "save RAM: NHL94.sav written\n" : "save RAM: NHL94.sav could not be written (a write-protected disk, or no memory?)\n");
+        }
         if (K->profile) {
             libc_format(path, sizeof path, "PROGDIR:%s.prof", t->name);
             prof_write(path);
@@ -897,7 +938,9 @@ LONG amiga_main(const char *args, LONG arglen)
             }
             break;
         }
+        memlog("before the cartridge");
         K->rom = load_rom(install ? install_from : 0);
+        memlog("after the cartridge");
         if (install) {                                    /* the cartridge checked, then where the game looks for it */
             rc = 10;
             if (!K->rom) logs("INSTALL: nothing written\n");

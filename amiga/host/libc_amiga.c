@@ -12,6 +12,7 @@ void *SysBase, *DOSBase;
 FILE *stderr;
 static char err[256];
 void (*libc_abort_hook)(const char *why);
+int (*libc_write_hook)(const char *s);                  /* (1: taken elsewhere, the program's log while it has the machine: DOS cannot run then) */
 
 #define LVO_Seek     (-66)
 #define LVO_AllocVec (-684)
@@ -61,6 +62,7 @@ int libc_format(char *out, size_t cap, const char *f, ...)
 
 void libc_write(const char *s)
 {
+    if (libc_write_hook && libc_write_hook(s)) return;
     ULONG fh = DOSBase ? CALL(DOSBase, LVO_Output) : 0;
     if (fh) CALL(DOSBase, LVO_Write, REG(D1, fh), REG(D2, s), REG(D3, strlen(s)));
 }

@@ -19,7 +19,10 @@
 #define OBJ_LS (OBJ_RW * 6)                               /* bytes a line: six planes interleaved */
 #define OBJ_BYTES (OBJ_LS * OBJ_RH)
 #define OBJ_SPR_SLOTS 128                                 /* sprite images cached by what they show */
-#define OBJ_CHIP_BYTES (4 * OBJ_BYTES + 3 * 42 * 6 * 224 + 2 * OBJ_SPR_SLOTS * 6 * 32 * 6)   /* everything the blitter reads or writes */
+#define OBJ_BUF_BYTES (4 * OBJ_BYTES)                     /* the rink, its high-priority copy, the two buffers shown in turn */
+#define OBJ_A_BYTES (3 * 42 * 6 * 224)                    /* plane A's images and its two masks */
+#define OBJ_SPR_BYTES(n) (2 * (n) * 6 * 32 * 6)           /* n sprite image slots and their masks */
+#define OBJ_CHIP_BYTES (OBJ_BUF_BYTES + OBJ_A_BYTES + OBJ_SPR_BYTES(OBJ_SPR_SLOTS))   /* everything the blitter reads or writes */
 struct obj {
     uint8_t *rink, *rink_hi, *buf[2];                     /* in the platform's block (Chip RAM on the Amiga); rink_hi: the mask, repeated a plane row */
     int shown;                                            /* the buffer to show after obj_update */
@@ -35,7 +38,8 @@ struct obj {
 extern struct obj obj;
 extern uint32_t (*obj_clock)(void);                       /* the platform's clock, for wait_start (none: not measured) */
 
-void obj_reset(uint8_t *chip);                            /* chip: OBJ_CHIP_BYTES, the platform's (Chip RAM on the Amiga) */
+void obj_reset(uint8_t *chip);
+void obj_reset_parts(uint8_t *bufs, uint8_t *aimg, uint8_t *spr, int slots);   /* the same in three blocks (OBJ_BUF_BYTES, OBJ_A_BYTES, OBJ_SPR_BYTES(slots)), slots a power of two up to OBJ_SPR_SLOTS */                            /* chip: OBJ_CHIP_BYTES, the platform's (Chip RAM on the Amiga) */
 int obj_scene(void);                                      /* the picture now is one this path draws */
 void obj_update(void);                                    /* at the game's wait, when obj_scene(): the next buffer */
 int obj_pixel(int x, int y);                              /* the shown buffer's colour number at screen pixel x, y */

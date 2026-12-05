@@ -71,6 +71,7 @@ void disp_sprite_art(const uint32_t *tiles, const uint16_t *tile_word);   /* the
 void disp_tile_block(unsigned b, unsigned ph, const uint8_t *rows);   /* a tile cache block made ahead (the asset pack's TILE) */
 int disp_tile_phase(unsigned b);                          /* the cartridge tile cache's block b: its phase (0-31), -1 if not made */
 void disp_cartridge(const uint8_t *rom, uint32_t size);
+extern int disp_tile_cache_max;                           /* the tile cache's 8 KB blocks at most (a platform's memory) */
 extern int disp_any_stale;                /* some tiles of the sprite table's area are behind VRAM (made again when read: below) */
 extern unsigned disp_stale_lo, disp_stale_hi;
 void disp_unstale_range_slow(unsigned t0, unsigned n);

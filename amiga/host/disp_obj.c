@@ -34,7 +34,8 @@ static int SW = 32, WPX = 256;                            /* this picture's: byt
 #define AW 42                                             /* bytes a plane row of the plane A images: up to 320 pixels and a spare word */
 #define SPW 6                                             /* bytes a plane row of a sprite image: up to 32 pixels and a spare word */
 #define SPR_BYTES (SPW * 32 * 6)
-#define NSPR OBJ_SPR_SLOTS
+#define NSPR OBJ_SPR_SLOTS                                /* (the most: nspr of them used, a power of two) */
+static int nspr = OBJ_SPR_SLOTS;
 #define MAXR 512
 struct rect { int16_t x, y, w, h; };                     /* pixels, in the buffers' coordinates (y wraps at 256) */
 static struct rect done[2][MAXR], chg[2][MAXR], adone[2][MAXR];
@@ -69,18 +70,20 @@ static inline uint64_t col_mask(int c0, int c1)           /* the bits of columns
     return (m << s) | (s ? m >> (64 - s) : 0);
 }
 
-void obj_reset(uint8_t *chip)
+void obj_reset(uint8_t *chip) { obj_reset_parts(chip, chip + OBJ_BUF_BYTES, chip + OBJ_BUF_BYTES + OBJ_A_BYTES, OBJ_SPR_SLOTS); }
+void obj_reset_parts(uint8_t *bufs, uint8_t *aimg, uint8_t *spr, int slots)
 {
     memset(&obj, 0, sizeof obj);
-    obj.rink = chip;
-    obj.rink_hi = chip + OBJ_BYTES;
-    obj.buf[0] = chip + 2 * OBJ_BYTES;
-    obj.buf[1] = chip + 3 * OBJ_BYTES;
-    a_img = chip + 4 * OBJ_BYTES;
+    nspr = slots >= 32 && slots <= NSPR && !(slots & (slots - 1)) ? slots : NSPR;
+    obj.rink = bufs;
+    obj.rink_hi = bufs + OBJ_BYTES;
+    obj.buf[0] = bufs + 2 * OBJ_BYTES;
+    obj.buf[1] = bufs + 3 * OBJ_BYTES;
+    a_img = aimg;
     a_lo_m = a_img + AW * 6 * SH;
     a_hi_m = a_lo_m + AW * 6 * SH;
-    spr_img = a_hi_m + AW * 6 * SH;
-    spr_mask = spr_img + NSPR * SPR_BYTES;
+    spr_img = spr;
+    spr_mask = spr_img + nspr * SPR_BYTES;
     memset(a_img, 0, (size_t)(3 * AW * 6 * SH));
     memset(spr_key, 0, sizeof spr_key);
     active = 0;
@@ -740,9 +743,9 @@ static int spr_find(uint32_t key, int link, int *victim)
 {
     int ls = link_slot[link];
     if (spr_key[ls].valid && spr_key[ls].key == key) return ls;
-    int h = (int)((key * 2654435761u) >> 25) & (NSPR - 1), v = -1;
+    int h = (int)((key * 2654435761u) >> 25) & (nspr - 1), v = -1;
     for (int p = 0; p < 8; p++) {
-        int i = (h + p) & (NSPR - 1);
+        int i = (h + p) & (nspr - 1);
         if (spr_key[i].valid && spr_key[i].key == key) { link_slot[link] = (int16_t)i; return i; }
         if (spr_key[i].valid && spr_key[i].used == pass_no) continue;
         if (v < 0 || (spr_key[v].valid && (!spr_key[i].valid || spr_key[i].used < spr_key[v].used))) v = i;
@@ -762,7 +765,7 @@ static void spr_invalidate(void)
         while (m) {
             int t = i * 8 + __builtin_ctz(m);
             m &= m - 1;
-            for (int w = 0; w < NSPR / 32; w++) {
+            for (int w = 0; w < nspr / 32; w++) {
                 uint32_t bits = tslot[t][w];
                 while (bits) { int sl = w * 32 + __builtin_ctz(bits); bits &= bits - 1; spr_key[sl].valid = 0; }
             }
@@ -838,8 +841,8 @@ static void op_sprite(uint8_t *buf, int b, const struct spr *s, int tiles)
     if (slot >= 0) spr_key[slot].used = pass_no;
     else {
         if (victim < 0) {                                 /* (every place taken this pass: one already drawn, after its blits) */
-            int h = (int)((key * 2654435761u) >> 25) & (NSPR - 1);
-            for (int p = 0; p < 8 && victim < 0; p++) if (spr_drawn[(h + p) & (NSPR - 1)] == pass_no) victim = (h + p) & (NSPR - 1);
+            int h = (int)((key * 2654435761u) >> 25) & (nspr - 1);
+            for (int p = 0; p < 8 && victim < 0; p++) if (spr_drawn[(h + p) & (nspr - 1)] == pass_no) victim = (h + p) & (nspr - 1);
             blit_wait();
             if (victim < 0) { op_sprite_cpu(buf, b, s); return; }   /* (none: drawn by the CPU, not cached) */
         }

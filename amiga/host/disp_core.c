@@ -324,6 +324,8 @@ static uint32_t cart_size;                               /* (0: no cartridge giv
 static uint32_t *tc_block[0x100000 / 32 / 256 + 1];        /* 256 tiles (8 KB) a block, made when first needed */
 static uint8_t tc_phase[0x100000 / 32 / 256 + 1];          /* a block's tiles start at this offset in 32 (the sprite tiles are at $5DE84) */
 static uint8_t tc_made[0x100000 / 32 / 8 + 32];
+int disp_tile_cache_max = 0x7FFF;                        /* (blocks of 8 KB the cache may make: fewer on a machine without Fast RAM) */
+static int tc_count;
 void disp_cartridge(const uint8_t *rom, uint32_t size) { (void)rom; cart_size = size > 0x100000 ? 0x100000 : size; }
 /* a tile's 32 bytes at cartridge offset off: where they lie in one buffer, else copied into tmp */
 static const uint8_t *cart_bytes(uint32_t off, uint8_t tmp[32])
@@ -358,7 +360,8 @@ static const uint32_t *tile_planar(uint32_t off, const uint8_t *src)   /* off: i
 {
     uint32_t ph = off & 31, key = off - ph, t = key >> 5, b = t >> 8;
     if (!tc_block[b]) {
-        if (!(tc_block[b] = malloc(256 * 32))) return 0;
+        if (tc_count >= disp_tile_cache_max || !(tc_block[b] = malloc(256 * 32))) return 0;
+        tc_count++;
         tc_phase[b] = (uint8_t)ph;
     } else if (tc_phase[b] != ph) return 0;
     uint32_t *rows = tc_block[b] + (t & 255) * 8;

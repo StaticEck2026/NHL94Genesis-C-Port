@@ -6,6 +6,7 @@
 
 extern void *SysBase, *DOSBase;
 extern void (*libc_abort_hook)(const char *why);
+extern int (*libc_write_hook)(const char *s);
 int libc_vformat(char *out, size_t cap, const char *f, va_list ap);
 int libc_format(char *out, size_t cap, const char *f, ...);
 void libc_write(const char *s);
