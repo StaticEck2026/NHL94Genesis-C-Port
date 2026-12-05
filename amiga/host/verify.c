@@ -203,6 +203,8 @@ void plat_frame_done(long frame)
                 if (clock_now() + (est + T - 1) / T > next_due + 1) drawn = 0;
             }
         }
+        int passing = K->play && hal_skipping;            /* (PLAY: a screen the game lets the port pass over, the EA Sports screen: run at once, undrawn) */
+        if (passing) drawn = 0;
         int objmode = obj_chip && obj_scene();
         /* a pass whose picture would wait on many of the rink's cells (the game writing much of the rink
          * again, a window's move) is not drawn: the cells are made while the pass has time, over the
@@ -212,7 +214,7 @@ void plat_frame_done(long frame)
         uint32_t w0 = blit_wait_time;
         if (!drawn) {                                     /* (a pass not drawn: its time left goes to the next picture's work, the rink's cells and plane A's) */
             R->skipped++;
-            if (K->skip && objmode && was_obj && clock_now() < next_due) { bg_due = next_due; obj_background(bg_more); }
+            if (K->skip && !passing && objmode && was_obj && clock_now() < next_due) { bg_due = next_due; obj_background(bg_more); }
         }
         else if (objmode) { obj_update(); was_obj = 1; draw_waits += blit_wait_time - w0; draw_wait_total = draw_waits; }
         else {
@@ -253,7 +255,8 @@ void plat_frame_done(long frame)
         else { blit_wait(); screen_present(); }
         if (sound_on) { sound_frame(); audio_apply(); }
         screen_dbg[5] = 3;
-        if (K->skip) {
+        if (K->skip && passing) due = clock_now();        /* (no wait: the game's time there is not shown) */
+        else if (K->skip) {
             while (clock_now() < next_due) { }            /* (the next pass's vblank, unless it is past) */
             ULONG now = clock_now();
             if (now > next_due + 3) { R->slip += (long)(now - next_due); next_due = now; }   /* (too far behind to catch up: that time is lost) */

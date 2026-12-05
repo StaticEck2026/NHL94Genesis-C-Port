@@ -124,6 +124,8 @@ static const uint8_t *dma_source(uint32_t a, uint32_t *bytes_left)
 static uint32_t art_tiles[80];
 static uint16_t art_tw[80];
 void hal_sprite_art(uint16_t slot, uint32_t tiles, uint16_t tile_word) { if (slot < 80) { art_tiles[slot] = tiles; art_tw[slot] = tile_word; } }
+int hal_skipping;                                         /* (the game in a screen the platform may pass over: verify.c's PLAY) */
+void hal_skippable(int on) { hal_skipping = on; }
 void hal_sprite_art_clear(void) { memset(art_tiles, 0, sizeof art_tiles); }
 
 static void dma_68k(void)

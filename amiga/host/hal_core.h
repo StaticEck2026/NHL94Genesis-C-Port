@@ -48,3 +48,4 @@ void plat_sound_command(const uint8_t *z80ram);   /* a command in Z80 RAM ($02-$
 void plat_sound_restart(const uint8_t *z80ram);  /* the relay started again ($96 = $29): its PCM pointers at $23 */
 void plat_sound_reset(int running);
 void plat_psg(uint8_t v);
+extern int hal_skipping;                                  /* the game in a screen the platform may pass over (src/hal.h hal_skippable) */

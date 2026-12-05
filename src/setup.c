@@ -836,6 +836,7 @@ void ScrollDisplayUp(void)
  * until a button or $50 x 4 frames (about 5 s). */
 void EASportsScreen(void)
 {
+    hal_skippable(1);                                     /* (the port may pass over this screen, undrawn) */
     g.VBint = SYM_vb2;
     g.disflags &= (uint16_t)~HI(df32c);
     g.maps[2].colshift = 5;
@@ -864,6 +865,7 @@ void EASportsScreen(void)
         set_seed_hi((uint16_t)(seed_hi() - 1));
     } while ((int16_t)seed_hi() >= 0);
     cpu_set_sr(0x2700);
+    hal_skippable(0);
 }
 
 /* setup94.asm:UpdatePlayoffLevel. In the new playoffs: pojoy = 7 (or $B with FourWayPlay) -

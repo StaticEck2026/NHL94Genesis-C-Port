@@ -41,3 +41,4 @@ void z80_ym_port(int port, uint8_t value) { (void)port; (void)value; }   /* the 
 void z80_ym_reset(void) {}
 void hal_sprite_art(uint16_t slot, uint32_t tiles, uint16_t tile_word) { (void)slot; (void)tiles; (void)tile_word; }   /* (the Amiga's note: nothing here) */
 void hal_sprite_art_clear(void) { }
+void hal_skippable(int on) { (void)on; }   /* (the Amiga's PLAY passes over the EA Sports screen: nothing here) */

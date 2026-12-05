@@ -45,3 +45,6 @@ void tmss_write(uint32_t v);                   /* move.l to $A14000 (TMSS: 'SEGA
  * (the entry's own tile word, for the platform to check). Cleared when a table is begun. */
 void hal_sprite_art(uint16_t slot, uint32_t tiles, uint16_t tile_word);
 void hal_sprite_art_clear(void);
+/* Not a 68000 operation: the game is showing (on 1) or done with (0) a screen a platform may pass over at
+ * once, undrawn (the EA Sports screen: the Amiga's PLAY skips it); the others ignore it */
+void hal_skippable(int on);
