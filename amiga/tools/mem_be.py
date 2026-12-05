@@ -49,6 +49,21 @@ REWRITES = [
      "    return (uint32_t)m16(a) << 16 | m16(a + 2);\n}"),
 ]
 
+# the 128 KB ram_host_ table (src/ram.c) left out: on a big-endian machine it is the identity (the
+# Chip RAM budget of a 2 MB A1200: work RAM is packed and unpacked by copying, ram_bytes checks bounds)
+FILE_REWRITES = {
+    'ram.c': [
+        ("uint16_t ram_host_[RAM_SIZE];", "/* (amiga/tools/mem_be.py: no ram_host_ table on a big-endian machine, the identity) */"),
+        ("    for (uint32_t a = 0; a < RAM_SIZE; a++) ram_host_[a] = (uint16_t)a;\n", ""),
+        ("    for (uint32_t a = 0; a < RAM_SIZE; a++) out[a] = b[ram_host_[a]];", "    __builtin_memcpy(out, b, RAM_SIZE);"),
+        ("    for (uint32_t a = 0; a < RAM_SIZE; a++) b[ram_host_[a]] = in[a];", "    __builtin_memcpy(b, in, RAM_SIZE);"),
+    ],
+    'mem.h': [
+        ("        if (p.o + i >= RAM_SIZE || ram_host_[p.o + i] != p.o + i) ram_bytes_fail_(p, n);",
+         "        if (p.o + i >= RAM_SIZE) ram_bytes_fail_(p, n);   /* (big-endian: every byte is the machine's) */"),
+    ],
+}
+
 # routines replaced for the 68020 (amiga/host/hot.c): made weak in the copy, src/ unchanged
 WEAK = {
     'middle.c': ["void remap(uint32_t src, uint32_t table, uint16_t words, uint16_t vram)\n{"],
@@ -65,6 +80,10 @@ def main(src, out):
                 if data.count(old) != 1:
                     sys.exit('mem_be.py: src/mem.h no longer has: ' + old[:70])
                 data = data.replace(old, new)
+        for old, new in FILE_REWRITES.get(os.path.basename(f), []):
+            if data.count(old) != 1:
+                sys.exit('mem_be.py: src/%s no longer has: %s' % (os.path.basename(f), old[:70]))
+            data = data.replace(old, new)
         for sig in WEAK.get(os.path.basename(f), []):
             if data.count(sig) != 1:
                 sys.exit('mem_be.py: src/%s no longer has: %s' % (os.path.basename(f), sig.split('\n')[0]))
