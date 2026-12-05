@@ -757,6 +757,7 @@ static void run_one(void)
                                (unsigned long)(obj.ph[3] / obj.updates), (unsigned long)(obj.ph[4] / obj.updates), (unsigned long)(obj.ph[5] / obj.updates));
         if (obj.updates) logf_("%s: SHOW: phase 0 in all, raster lines: the rebuilds %lu (%lu of them), the rink's changed cells %lu, plane A's changes %lu, the first wait %lu\n", t->name,
                                (unsigned long)obj.ph_rebuild, (unsigned long)obj.rebuilds, (unsigned long)obj.ph_rink, (unsigned long)obj.ph_a, (unsigned long)obj.wait_start);
+        if (obj.a_cells) logf_("%s: SHOW: plane A's cells made %lu, in %lu raster lines (a_run)\n", t->name, (unsigned long)obj.a_cells, (unsigned long)obj.t_arun);
         if (obj.rebuilds) logf_("%s: SHOW: the rebuilds by part, raster lines: the stale tiles before %lu, the rink %lu, plane A %lu, the wait %lu, the buffers copied %lu; plane A alone drawn again %lu times (the window moved)\n", t->name,
                                 (unsigned long)obj.rb[0], (unsigned long)obj.rb[1], (unsigned long)obj.rb[2], (unsigned long)obj.rb[3], (unsigned long)obj.rb[4], (unsigned long)obj.a_redos);
         for (int q = 0; q < n_spike; q++) {

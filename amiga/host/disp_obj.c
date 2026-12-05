@@ -380,10 +380,17 @@ static void window_span(int line, int *x0, int *x1)
  * images, and the rows' counts: a line at a time made in Fast RAM, then into Chip RAM in longs, only
  * what can show (no image where the masks are clear: the cut takes the buffer there; no mask that is
  * and was clear) */
-static void a_run(int cy, int cx0, int cx1, int w0, int w1)
+static void a_run_(int cy, int cx0, int cx1, int w0, int w1);
+static void a_run(int cy, int cx0, int cx1, int w0, int w1)   /* (timed: obj.t_arun, raster lines) */
 {
     chip_wait();
-    static uint8_t st[3][6][SWMAX + 4];                   /* (the image, the high mask, the low mask: at the images' byte parity) */
+    uint32_t t0 = obj_clock ? obj_clock() : 0;
+    a_run_(cy, cx0, cx1, w0, w1);
+    if (obj_clock) obj.t_arun += obj_clock() - t0;
+}
+static void a_run_(int cy, int cx0, int cx1, int w0, int w1)
+{
+    static uint8_t st[6][SWMAX + 4], sh[SWMAX + 4], sl[SWMAX + 4];   /* (the image's planes; the high and low masks, the same for every plane: at the images' byte parity) */
     const int n = cx1 - cx0 + 1, par = cx0 & 1;
     uint16_t ent[SWMAX];
     obj.a_cells += (uint32_t)n;
@@ -402,7 +409,8 @@ static void a_run(int cy, int cx0, int cx1, int w0, int w1)
             uint8_t p6[6], m;
             cell_row(e, r, p6, &m);
             uint8_t hi = (e & 0x8000) ? m : 0, lo = (e & 0x8000) ? 0 : m;
-            for (int k = 0; k < 6; k++) { st[0][k][j] = p6[k]; st[1][k][j] = hi; st[2][k][j] = lo; }
+            for (int k = 0; k < 6; k++) st[k][j] = p6[k];
+            sh[j] = hi; sl[j] = lo;
             m_any |= m;
             hi_any |= hi | a_hi[y][cx];
             lo_any |= lo | a_lo[y][cx];
@@ -415,9 +423,9 @@ static void a_run(int cy, int cx0, int cx1, int w0, int w1)
         }
         for (int k = 0; k < 6; k++) {
             uint32_t o = (uint32_t)(y * 6 + k) * AW + (uint32_t)cx0;
-            if (m_any) copy_run(a_img + o, &st[0][k][par], n);
-            if (hi_any) copy_run(a_hi_m + o, &st[1][k][par], n);
-            if (lo_any) copy_run(a_lo_m + o, &st[2][k][par], n);
+            if (m_any) copy_run(a_img + o, &st[k][par], n);
+            if (hi_any) copy_run(a_hi_m + o, &sh[par], n);
+            if (lo_any) copy_run(a_lo_m + o, &sl[par], n);
         }
     }
 }
