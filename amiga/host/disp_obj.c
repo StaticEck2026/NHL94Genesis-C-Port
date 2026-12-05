@@ -46,6 +46,7 @@ static uint8_t a_lo[SH][SWMAX], a_hi[SH][SWMAX];               /* the masks agai
 static int16_t a_row_lo[SH], a_row_hi[SH];               /* bytes of each line with something in the mask */
 static int a_y0[2] = { SH, SH }, a_y1[2] = { 0, 0 };      /* the lines that ever had some of plane A low (0) or high (1) since the last rebuild: [y0, y1) */
 static uint16_t a_ent[SH / 8][SWMAX];                     /* the entry each screen cell of A was drawn from */
+static uint32_t a_tile_rows[DISP_TILES];                  /* the cell rows of A drawn with each tile, a bit a row (bits left set when a tile goes: a row looked at for nothing) */
 static struct rect apend[2][MAXR];                        /* plane A's cells changed since each buffer was drawn (screen rectangles) */
 static int napend[2];
 static uint8_t *spr_img, *spr_mask;                       /* the sprite images, NSPR slots of them */
@@ -390,6 +391,7 @@ static void a_run(int cy, int cx0, int cx1, int w0, int w1)
         int win = cx * 8 >= w0 && cx * 8 < w1;
         ent[cx] = win ? disp.cell[2][cy * disp.win_w + cx] : disp.cell[0][cy * 64 + cx];
         a_ent[cy][cx] = ent[cx];
+        a_tile_rows[ent[cx] & 0x7FF] |= 1u << cy;
     }
     for (int r = 0; r < 8; r++) {
         int y = cy * 8 + r;
@@ -435,6 +437,7 @@ static void a_layer(void)
         blit_wait();
     }
     static uint8_t st[3][6][SWMAX];                       /* (a line's plane rows: the image, the high mask, the low mask) */
+    memset(a_tile_rows, 0, sizeof a_tile_rows);
     for (int cy = 0; cy < SH / 8; cy++) {
         int w0, w1;
         window_span(cy * 8, &w0, &w1);
@@ -443,6 +446,7 @@ static void a_layer(void)
             int win = cx * 8 >= w0 && cx * 8 < w1;
             ent[cx] = win ? disp.cell[2][cy * disp.win_w + cx] : disp.cell[0][cy * 64 + cx];
             a_ent[cy][cx] = ent[cx];
+            a_tile_rows[ent[cx] & 0x7FF] |= 1u << cy;
             obj.a_cells++;
         }
         for (int r = 0; r < 8; r++) {
@@ -498,8 +502,17 @@ static void a_ranges(void)
 static void a_changes(int tiles, int all, int (*more)(void))
 {
     int over = 0;
+    uint32_t trows = 0;                                   /* (a changed tile: only the rows drawn with one looked at for it) */
+    if (tiles && !all) {
+        for (int j = 0; j < DISP_TILES / 8; j++) {
+            uint8_t b = disp.tile_dirty[j];
+            if (!b) continue;
+            for (int k = 0; k < 8; k++) if (b >> k & 1) trows |= a_tile_rows[j * 8 + k];
+        }
+    }
     for (int cy = 0; cy < SH / 8; cy++) {
-        if (!tiles && !all) {                                     /* (a row with nothing written in either plane: nothing to do) */
+        int trow = tiles && (all || (trows >> cy & 1));
+        if (!trow && !all) {                                     /* (a row with nothing written in either plane: nothing to do) */
             int any = 0;
             const uint8_t *da = &disp.cell_dirty[0][(cy * 64) >> 3], *dw = &disp.cell_dirty[2][(cy * disp.win_w) >> 3];
             for (int j = 0; j <= SW / 8 && !any; j++) any = da[j] | dw[j];
@@ -514,7 +527,7 @@ static void a_changes(int tiles, int all, int (*more)(void))
                 int win = cx * 8 >= w0 && cx * 8 < w1, i = win ? cy * disp.win_w + cx : cy * 64 + cx, k = win ? 2 : 0;
                 unsigned e = disp.cell[k][i];
                 if ((all || (disp.cell_dirty[k][i >> 3] >> (i & 7) & 1)) && e != a_ent[cy][cx]) ch = 1;
-                if (tiles && tile_dirty_used(e)) ch = 1;
+                if (trow && tile_dirty_used(e)) ch = 1;
             }
             if (ch && run0 < 0) run0 = cx;
             if (!ch && run0 >= 0) {
@@ -1009,6 +1022,12 @@ int obj_pending(void)
     if (disp.plane_dirty[0] || disp.plane_dirty[2] || disp.layout_dirty) {
         int all = disp.layout_dirty;
         for (int cy = 0; cy < SH / 8; cy++) {
+            if (!all) {                                   /* (a row with nothing written in either plane: nothing to count) */
+                int any = 0;
+                const uint8_t *da = &disp.cell_dirty[0][(cy * 64) >> 3], *dw = &disp.cell_dirty[2][(cy * disp.win_w) >> 3];
+                for (int j = 0; j <= SW / 8 && !any; j++) any = da[j] | dw[j];
+                if (!any) continue;
+            }
             int w0, w1;
             window_span(cy * 8, &w0, &w1);
             for (int cx = 0; cx < SW; cx++) {

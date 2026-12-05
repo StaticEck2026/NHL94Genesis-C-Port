@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Read a NAME.drw from NHL94VFY <script> SHOW (each pass's game logic and drawing in raster lines,
-big-endian 16-bit pairs) and report: the means, the passes whose logic plus drawing does not fit one
+big-endian 16-bit pairs; the drawing's top two bits flag a pass drawn and one drawn after 16 not drawn) and report: the means, the passes whose logic plus drawing does not fit one
 frame of the beam (262 lines NTSC, 312 PAL), the worst passes, and, with a HALCHECK_STATS file of the
 same run, the time by kind of screen (the game's vblank routine and width).
 Usage: drwreport.py NAME.drw [STATS.csv] [--pal]"""
@@ -11,7 +11,7 @@ import sys
 
 def main(path, stats, pal):
     d = open(path, 'rb').read()
-    rows = [struct.unpack_from('>HH', d, i) for i in range(0, len(d) - 3, 4)]
+    rows = [(a, b & 0x3FFF) for a, b in (struct.unpack_from('>HH', d, i) for i in range(0, len(d) - 3, 4))]   # (the drawing's bits 15 and 14: drawn, drawn after 16 not drawn)
     lines = 312 if pal else 262
     us = 64.0 if pal else 63.556
     n = len(rows) - 1

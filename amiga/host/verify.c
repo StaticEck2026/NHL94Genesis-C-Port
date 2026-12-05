@@ -391,12 +391,13 @@ void plat_frame_done(long frame)
         prof_on = 0;
         us = (long)((t1 - t_lines) * (ULONG)line_ns() / 1000);
         draw_us = (long)((t2 - t1) * (ULONG)line_ns() / 1000);
+        int forced = drawn && K->skip && undrawn_run >= 16;
         if (drawn) { int kind = objmode; draw_hist[kind][draw_hpos[kind]++ & 7] = t2 - t1; undrawn_run = 0; }
         else undrawn_run++;
         if (times && frame <= frames_wanted) {
             ULONG l = t1 - t_lines, dl = t2 - t1;
             times[2 * (frame - 1)] = (uint16_t)(l > 0xFFFF ? 0xFFFF : l);
-            times[2 * (frame - 1) + 1] = (uint16_t)(dl > 0xFFFF ? 0xFFFF : dl);
+            times[2 * (frame - 1) + 1] = (uint16_t)((dl > 0x3FFF ? 0x3FFF : dl) | (drawn ? 0x8000u : 0) | (drawn && forced ? 0x4000u : 0));   /* (bit 15: drawn; bit 14: drawn after 16 not drawn) */
         }
         if (frame > 1) {
             R->draw_sum += (unsigned long long)draw_us;
