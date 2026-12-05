@@ -139,7 +139,9 @@ static ULONG due_first, ideal_ticks;                    /* (SKIP: the clock at t
 static uint32_t obj_lines(void) { return (uint32_t)screen_lines(); }   /* (disp_obj.c's clock: raster lines) */
 static inline ULONG clock_now(void) { return paced ? pace_count : vb_count; }
 #define DRAW_HEAVY 48                                     /* (the composed lines a picture drawn ahead may still wait on: a few frames' drawing) */
+#ifndef OBJ_HEAVY
 #define OBJ_HEAVY 96                                      /* (the rink's cells on the screen a picture may wait on: about one cell row and a half) */
+#endif
 /* the cartridge in segments (amiga/tools/mem_be.py's rom_ptr, amiga/tools/mksegs.py's cuts): where each
  * 256-byte block is kept, and how many blocks after it lie in the same buffer. From a dump or the asset
  * pack the whole cartridge is one block, every block kept. From the segment file (nhl94.seg, made with
