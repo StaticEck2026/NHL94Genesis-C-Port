@@ -419,6 +419,16 @@ static void a_run(int cy, int cx0, int cx1, int w0, int w1)
 static void a_layer(void)
 {
     chip_wait();
+    {                                                     /* (the three images cleared by the blitter: the CPU writes only the lines with something) */
+        struct blit bl = { 0 };
+        bl.d = a_img;
+        bl.con0 = BC0_USED;                               /* (no source, minterm 0: zeros) */
+        bl.fwm = bl.lwm = 0xFFFF;
+        bl.w = AW / 2;
+        bl.h = (uint16_t)(3 * 6 * SH);
+        blit_run(&bl);
+        blit_wait();
+    }
     static uint8_t st[3][6][SWMAX];                       /* (a line's plane rows: the image, the high mask, the low mask) */
     for (int cy = 0; cy < SH / 8; cy++) {
         int w0, w1;
@@ -431,11 +441,12 @@ static void a_layer(void)
             obj.a_cells++;
         }
         for (int r = 0; r < 8; r++) {
-            int y = cy * 8 + r;
+            int y = cy * 8 + r, any = 0;
             memset(st, 0, sizeof st);
             for (int cx = 0; cx < SW; cx++) {
                 unsigned e = ent[cx];
                 if (!disp.tile[e & 0x7FF][(e & 0x1000) ? 7 - r : r]) continue;   /* (a blank row: nothing; the counts and masks were cleared) */
+                any = 1;
                 uint8_t p6[6], m;
                 cell_row(e, r, p6, &m);
                 uint8_t hi = (e & 0x8000) ? m : 0, lo = (e & 0x8000) ? 0 : m;
@@ -447,6 +458,7 @@ static void a_layer(void)
                 if (hi) { if (y < a_y0[1]) a_y0[1] = y; if (y >= a_y1[1]) a_y1[1] = y + 1; }
                 if (lo) { if (y < a_y0[0]) a_y0[0] = y; if (y >= a_y1[0]) a_y1[0] = y + 1; }
             }
+            if (!any) continue;                           /* (a blank line: the images were cleared by the blitter) */
             for (int k = 0; k < 6; k++) {
                 uint32_t o = (uint32_t)(y * 6 + k) * AW;
                 memcpy(a_img + o, st[0][k], (size_t)SW);
@@ -1048,10 +1060,19 @@ void obj_update(void)
     if (rebuild) {
         chip_wait();                                      /* (the last pass's blits read the rink) */
         uint32_t r0 = obj_clock ? obj_clock() : 0;
-        for (int cy = 0; cy < 32; cy++) rink_run(cy, 0, 63, 0);
-        memset(rk_stale, 0, sizeof rk_stale);
-        memset(d->tile_dirty_b, 0, sizeof d->tile_dirty_b);
-        d->any_tile_dirty_b = 0;
+        /* the rink made again only when its plane moved or changed size (registers 4 and 16), or on the way
+         * in from the composed picture; another layout change (the width, the scroll table's or the
+         * window's place) leaves it as it is, its waiting cells made */
+        int rink_redo = !active || (d->layout_regs & ((1u << 4) | (1u << 16)));
+        if (rink_redo) {
+            for (int cy = 0; cy < 32; cy++) rink_run(cy, 0, 63, 0);
+            memset(rk_stale, 0, sizeof rk_stale);
+            memset(d->tile_dirty_b, 0, sizeof d->tile_dirty_b);
+            d->any_tile_dirty_b = 0;
+        } else {
+            rink_take();
+            rink_visible(scene_px0(), d->vs[1] & 255, 0);
+        }
         uint32_t r1 = obj_clock ? obj_clock() : 0;
         memset(a_row_lo, 0, sizeof a_row_lo);
         memset(a_row_hi, 0, sizeof a_row_hi);
@@ -1069,8 +1090,10 @@ void obj_update(void)
         uint32_t r3 = obj_clock ? obj_clock() : 0;
         /* the blitter copies: the rink's first 320 pixels again at 512 (the bitmap and its mask), then
          * the rink into both buffers (Chip RAM the CPU writes at about 2 MB/s with the screen up) */
-        blit_area(obj.rink + 64, obj.rink, 20, OBJ_RH * 6, OBJ_RW - 40);
-        blit_area(obj.rink_hi + 64, obj.rink_hi, 20, OBJ_RH * 6, OBJ_RW - 40);
+        if (rink_redo) {
+            blit_area(obj.rink + 64, obj.rink, 20, OBJ_RH * 6, OBJ_RW - 40);
+            blit_area(obj.rink_hi + 64, obj.rink_hi, 20, OBJ_RH * 6, OBJ_RW - 40);
+        }
         blit_area(obj.buf[0], obj.rink, OBJ_RW / 2, OBJ_RH * 6, 0);
         blit_area(obj.buf[1], obj.rink, OBJ_RW / 2, OBJ_RH * 6, 0);
         if (obj_clock) { uint32_t r4 = obj_clock(); obj.rb[0] += r0 - ph_last; obj.rb[1] += r1 - r0; obj.rb[2] += r2 - r1; obj.rb[3] += r3 - r2; obj.rb[4] += r4 - r3; }
