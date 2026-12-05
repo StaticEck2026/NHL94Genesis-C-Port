@@ -68,6 +68,7 @@ struct keep {
     void *sys, *dos, *timer;
     const uint8_t *rom;
     const uint8_t *tiles; uint32_t tiles_len;   /* the asset pack's TILE chunk, if loaded (pack.h) */
+    const int8_t *waves;                        /* its WAVE chunk */
     char *data_snap;
     struct result r[NTESTS];
     char log[6144];
@@ -434,6 +435,7 @@ static void run_one(void)
         was_obj = 0;
         snd_chip = (UBYTE *)CALL(SysBase, LVO_AllocMem, REG(D0, SOUND_CHIP_BYTES), REG(D1, MEMF_CHIP | MEMF_CLEAR));
         sound_on = snd_chip && sound_start(snd_chip, SOUND_CHIP_BYTES, K->rom);
+        sound_waves(K->waves);
         if (sound_on) audio_start();
         times = K->play ? NULL : malloc((size_t)frames_wanted * 4);
         if (times) memset(times, 0, (size_t)frames_wanted * 4);
@@ -597,6 +599,8 @@ static int load_pack(uint8_t *rom)
     const char *err = pack_load(buf, (size_t)n, rom, &crc);
     const uint8_t *t = err ? 0 : pack_tiles(buf, (size_t)n, &tl);
     if (t && (K->tiles = malloc(tl))) { memcpy((void *)K->tiles, t, tl); K->tiles_len = tl; }   /* (the tile cache's blocks made ahead: kept across power-ons) */
+    const int8_t *w = err ? 0 : pack_waves(buf, (size_t)n);
+    if (w && (K->waves = malloc(256 * 248))) memcpy((void *)K->waves, w, 256 * 248);   /* (the FM patches rendered already) */
     free(buf);
     if (!err && crc != ROM_CRC32) err = "made from another cartridge than the US/Europe one";
     if (err) { logf_("asset pack: %s\n", err); return 0; }

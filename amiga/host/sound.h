@@ -9,6 +9,7 @@ struct paula_voice { const int8_t *ptr; uint32_t len; uint16_t per, vol; int8_t 
 extern struct paula_voice paula[4];
 
 int sound_start(uint8_t *chip, uint32_t chip_bytes, const uint8_t *rom);   /* chip: the platform's memory for samples */
+void sound_waves(const int8_t *w);                        /* the asset pack's FM patches rendered already (pack.h WAVE; NULL: rendered here) */
 void sound_command(const uint8_t *z80ram);
 void sound_restart(const uint8_t *z80ram);
 void sound_reset(int running);

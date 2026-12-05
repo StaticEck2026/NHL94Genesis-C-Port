@@ -10,7 +10,9 @@
  *   DATA  the cartridge's pages the game reads (amiga/host/pack_pages.h), page after page in order
  *   TILE  the display's tile cache, made ahead (amiga/host/disp_core.c tile_planar): for each block in
  *         pack_pages.h's list, its number (a word), its tiles' start in 32 (a byte), a spare byte, then
- *         its 256 tiles' rows as planar longs (8 KB) */
+ *         its 256 tiles' rows as planar longs (8 KB)
+ *   WAVE  the FM patches as Paula's waveforms (amiga/host/fmpatch.c fm_render): each of the 256, its five
+ *         lengths (128, 64, 32, 16, 8 bytes) one after the other */
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -24,4 +26,6 @@ size_t pack_make(const uint8_t *rom, uint8_t *out);
 const char *pack_load(const uint8_t *pack, size_t n, uint8_t *rom, uint32_t *crc);
 /* the TILE chunk (checked), NULL if absent or not this program's; and each block of it to fn */
 const uint8_t *pack_tiles(const uint8_t *pack, size_t n, uint32_t *len);
+/* the WAVE chunk (checked): 256 patches of 248 bytes, NULL if absent */
+const int8_t *pack_waves(const uint8_t *pack, size_t n);
 void pack_tiles_each(const uint8_t *tiles, uint32_t len, void (*fn)(unsigned block, unsigned phase, const uint8_t *rows));

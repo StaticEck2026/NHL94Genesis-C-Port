@@ -29,7 +29,7 @@ rm -f "$P/nhl94-rom-a.adf" "$P/nhl94-rom-b.adf"
 xdftool "$P/nhl94-rom-a.adf" create + format NHL94ROMA ffs + write "$tmp/nhl94.rom.1" nhl94.rom.1
 xdftool "$P/nhl94-rom-b.adf" create + format NHL94ROMB ffs + write "$tmp/nhl94.rom.2" nhl94.rom.2
 # the asset pack (amiga/host/pack.h) in two halves, volumes NHL94PAKA and NHL94PAKB: the game loads it in the dump's place
-cc -std=gnu11 -O2 -Wall -Wextra -Werror -Ihost -o ../build/amiga-tools/mkpack tools/mkpack.c host/pack.c
+cc -std=gnu11 -O2 -Wall -Wextra -Werror -Ihost -o ../build/amiga-tools/mkpack tools/mkpack.c host/pack.c host/fmpatch.c
 ../build/amiga-tools/mkpack "$ROM" "$tmp/nhl94.pak" "$tmp/nhl94.pak.1" "$tmp/nhl94.pak.2"
 rm -f "$P/nhl94-pak-a.adf" "$P/nhl94-pak-b.adf"
 xdftool "$P/nhl94-pak-a.adf" create + format NHL94PAKA ffs + write "$tmp/nhl94.pak.1" nhl94.pak.1

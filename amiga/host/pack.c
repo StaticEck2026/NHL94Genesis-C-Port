@@ -2,10 +2,14 @@
 #include <string.h>
 #include "pack.h"
 #include "pack_pages.h"
+#include "fmpatch.h"
 
 #define PACK_ROM 0x100000u
 #define PACK_PAGE 4096u
-#define PACK_CHUNKS 3
+#define PACK_CHUNKS 4
+#define PACK_PATCHES 256
+#define PACK_WAVE (128 + 64 + 32 + 16 + 8)                /* a patch's waveforms: lengths 128, 64, 32, 16, 8 */
+#define PACK_PATCH_AT 0x2C248u                          /* (fm_instrument_patches: amiga/host/sound.c patch_bytes) */
 #define PACK_HEAD (8 + 4 + 4 + PACK_CHUNKS * 16)
 
 static int kept(unsigned p) { return pack_pages[p >> 5] >> (p & 31) & 1; }
@@ -22,7 +26,7 @@ uint32_t pack_crc32(const uint8_t *b, size_t n)
     return ~c;
 }
 
-size_t pack_bound(void) { return PACK_HEAD + 4 + 8 * (PACK_ROM / PACK_PAGE) + PACK_ROM + PACK_TILE_BLOCKS * (4 + 8192); }
+size_t pack_bound(void) { return PACK_HEAD + 4 + 8 * (PACK_ROM / PACK_PAGE) + PACK_ROM + PACK_TILE_BLOCKS * (4 + 8192) + PACK_PATCHES * PACK_WAVE; }
 
 /* a row of a tile (its four bytes as the game keeps them: two pixels a byte, the left in the high nibble)
  * as the display's planar row: byte k is plane k, the left pixel bit 7 (disp_core.c's c2p, the same bits) */
@@ -57,10 +61,13 @@ size_t pack_make(const uint8_t *rom, uint8_t *out)
         const uint8_t *src = rom + b * 8192 + ph;
         for (int r = 0; r < 256 * 8; r++, src += 4, p += 4) put32(p, planar_row(src));
     }
+    uint8_t *waves = p;                                   /* WAVE: each FM patch rendered (fmpatch.c, the same function), its five lengths */
+    for (int i = 0; i < PACK_PATCHES; i++)
+        for (int j = 0; j < 5; j++) { fm_render(rom + PACK_PATCH_AT + (uint32_t)i * 32u, 128 >> j, (int8_t *)p); p += 128 >> j; }
     memcpy(out, "NHL94PAK", 8);
     put32(out + 8, PACK_VERSION);
     put32(out + 12, PACK_CHUNKS);
-    struct { const char *id; uint8_t *at; size_t n; } ch[PACK_CHUNKS] = { { "INFO", info, (size_t)(data - info) }, { "DATA", data, (size_t)(tiles - data) }, { "TILE", tiles, (size_t)(p - tiles) } };
+    struct { const char *id; uint8_t *at; size_t n; } ch[PACK_CHUNKS] = { { "INFO", info, (size_t)(data - info) }, { "DATA", data, (size_t)(tiles - data) }, { "TILE", tiles, (size_t)(waves - tiles) }, { "WAVE", waves, (size_t)(p - waves) } };
     for (int i = 0; i < PACK_CHUNKS; i++) {
         uint8_t *e = out + 16 + 16 * i;
         memcpy(e, ch[i].id, 4);
@@ -92,6 +99,14 @@ const uint8_t *pack_tiles(const uint8_t *pack, size_t n, uint32_t *len)
     const char *err = 0;
     const uint8_t *t = chunk(pack, n, "TILE", len, &err);
     return t && *len == (uint32_t)PACK_TILE_BLOCKS * (4 + 8192) ? t : 0;
+}
+
+const int8_t *pack_waves(const uint8_t *pack, size_t n)
+{
+    const char *err = 0;
+    uint32_t len;
+    const uint8_t *w = chunk(pack, n, "WAVE", &len, &err);
+    return w && len == (uint32_t)PACK_PATCHES * PACK_WAVE ? (const int8_t *)w : 0;
 }
 
 void pack_tiles_each(const uint8_t *tiles, uint32_t len, void (*fn)(unsigned block, unsigned phase, const uint8_t *rows))

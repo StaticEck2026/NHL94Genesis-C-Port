@@ -68,13 +68,17 @@ int sound_start(uint8_t *c, uint32_t bytes, const uint8_t *r)
 
 static const uint8_t *patch_bytes(int idx) { return rom + 0x2C248u + (uint32_t)idx * 32u; }   /* (fm_instrument_patches: bank 5, $C248 in the relay's window) */
 
+static const int8_t *pack_wave;                          /* the asset pack's patches rendered already (pack.h WAVE), or NULL */
+void sound_waves(const int8_t *w) { pack_wave = w; }
+
 static int8_t *wave(int idx, int k)
 {
     if (!patch_wave[idx][0]) {
         int8_t *w = alloc(128 + 64 + 32 + 16 + 8);
         if (!w) return silence;
         int8_t *p = w;
-        for (int j = 0; j < 5; j++) { fm_render(patch_bytes(idx), 128 >> j, p); patch_wave[idx][j] = p; p += 128 >> j; }
+        if (pack_wave) memcpy(w, pack_wave + idx * (128 + 64 + 32 + 16 + 8), 128 + 64 + 32 + 16 + 8);   /* (rendered by the pack's maker: the same function) */
+        for (int j = 0; j < 5; j++) { if (!pack_wave) fm_render(patch_bytes(idx), 128 >> j, p); patch_wave[idx][j] = p; p += 128 >> j; }
     }
     return patch_wave[idx][k];
 }
