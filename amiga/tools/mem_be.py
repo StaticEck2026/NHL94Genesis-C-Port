@@ -34,17 +34,17 @@ REWRITES = [
     ("static inline void w32(rp p, int32_t off, uint32_t v) { w16(p, off, (uint16_t)(v >> 16)); w16(p, off + 2, (uint16_t)v); }",
      "static inline void w32(rp p, int32_t off, uint32_t v) { __builtin_memcpy(ram_byte_(p, off), &v, 4); }"),
     ("static inline uint8_t m8(uint32_t a) { return is_ram(a) ? r8(ram_at(a), 0) : rom_ptr(a & 0xFFFFFF)[0]; }",
-     "static inline uint8_t m8(uint32_t a) { uint32_t x = a & 0xFFFFFF; return x < ROM_SIZE ? rom_cart[x] : is_ram(a) ? r8(ram_at(a), 0) : rom_ptr(x)[0]; }"),
+     "static inline uint8_t m8(uint32_t a) { uint32_t x = a & 0xFFFFFF; return x < ROM_SIZE ? rom_ptr(x)[0] : is_ram(a) ? r8(ram_at(a), 0) : rom_ptr(x)[0]; }"),
     ("static inline uint16_t m16(uint32_t a) { return (uint16_t)(m8(a) << 8 | m8(a + 1)); }",
      "static inline uint16_t m16(uint32_t a)\n{\n"
      "    uint32_t x = a & 0xFFFFFF;\n    uint16_t v;\n"
-     "    if (x < ROM_SIZE - 1) { __builtin_memcpy(&v, rom_cart + x, 2); return v; }\n"
+     "    if (x < ROM_SIZE - 1) { __builtin_memcpy(&v, rom_ptr(x), 2); return v; }\n"
      "    if (x >= 0xE00000 && (uint16_t)x < 0xFFFF) { __builtin_memcpy(&v, (const uint8_t *)&g + (uint16_t)x, 2); return v; }\n"
      "    return (uint16_t)(m8(a) << 8 | m8(a + 1));\n}"),
     ("static inline uint32_t m32(uint32_t a) { return (uint32_t)m16(a) << 16 | m16(a + 2); }",
      "static inline uint32_t m32(uint32_t a)\n{\n"
      "    uint32_t x = a & 0xFFFFFF, v;\n"
-     "    if (x < ROM_SIZE - 3) { __builtin_memcpy(&v, rom_cart + x, 4); return v; }\n"
+     "    if (x < ROM_SIZE - 3) { __builtin_memcpy(&v, rom_ptr(x), 4); return v; }\n"
      "    if (x >= 0xE00000 && (uint16_t)x < 0xFFFD) { __builtin_memcpy(&v, (const uint8_t *)&g + (uint16_t)x, 4); return v; }\n"
      "    return (uint32_t)m16(a) << 16 | m16(a + 2);\n}"),
 ]
@@ -57,6 +57,14 @@ FILE_REWRITES = {
         ("    for (uint32_t a = 0; a < RAM_SIZE; a++) ram_host_[a] = (uint16_t)a;\n", ""),
         ("    for (uint32_t a = 0; a < RAM_SIZE; a++) out[a] = b[ram_host_[a]];", "    __builtin_memcpy(out, b, RAM_SIZE);"),
         ("    for (uint32_t a = 0; a < RAM_SIZE; a++) b[ram_host_[a]] = in[a];", "    __builtin_memcpy(b, in, RAM_SIZE);"),
+    ],
+    'rom.h': [
+        # (the cartridge by pages, amiga/notes/chip_budget.md step 5: each 4 KB page where it is kept, the pages
+        # of a run kept one after the other, so that a read across a page of the same run is right)
+        ("    if (addr < ROM_SIZE) return rom_cart + addr;",
+         "    if (addr < ROM_SIZE) { const uint8_t *pg = rom_page[addr >> 12]; return (pg ? pg : rom_page_in(addr >> 12)) + (addr & 4095); }"),
+        ("int rom_load(const char *path);",
+         "int rom_load(const char *path);\nextern const uint8_t *rom_page[ROM_SIZE / 4096];   /* (amiga/tools/mem_be.py: each page of the cartridge where it is kept, NULL if not) */\nconst uint8_t *rom_page_in(uint32_t page);      /* (a page not kept: the platform's, amiga/host/verify.c) */"),
     ],
     'mem.h': [
         ("        if (p.o + i >= RAM_SIZE || ram_host_[p.o + i] != p.o + i) ram_bytes_fail_(p, n);",

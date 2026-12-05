@@ -136,6 +136,14 @@ static ULONG due_first, ideal_ticks;                    /* (SKIP: the clock at t
 static uint32_t obj_lines(void) { return (uint32_t)screen_lines(); }   /* (disp_obj.c's clock: raster lines) */
 static inline ULONG clock_now(void) { return paced ? pace_count : vb_count; }
 #define OBJ_HEAVY 96                                      /* (the rink's cells on the screen a picture may wait on: about one cell row and a half) */
+/* the cartridge by pages (amiga/tools/mem_be.py's rom_ptr): where each 4 KB page is kept. A page not kept
+ * is a stop for now (step 5a keeps them all); the banks of step 5b load it */
+const uint8_t *rom_page[ROM_SIZE / 4096];
+const uint8_t *rom_page_in(uint32_t page)
+{
+    logf_("ROM: page $%05lx read but not kept\n", (unsigned long)(page * 4096));
+    rom_bad_address(page * 4096);
+}
 static ULONG bg_due;
 static ULONG snd_bytes;                                  /* (the sample cache's size: see its allocation) */
 static ULONG draw_hist[2][8];                             /* (SKIP: the last pictures' drawing, raster lines: the composed picture's, the scrolled scene's) */
@@ -379,6 +387,7 @@ static void run_one(void)
     frames_wanted = K->play ? 0x7FFFFFFF : K->frames_max && K->frames_max < t->frames ? K->frames_max : t->frames;
     memcpy(rules, rule_classic, sizeof rules);            /* the vanilla game (native/vanilla/stubs.c) */
     rom_cart = K->rom;
+    for (uint32_t pg = 0; pg < ROM_SIZE / 4096; pg++) rom_page[pg] = K->rom + pg * 4096;   /* (every page kept, in one block: amiga/notes/chip_budget.md step 5a) */
     rom_art = NULL;
     rom_limit = ROM_SIZE;
     rosters_retail();
