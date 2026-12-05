@@ -65,7 +65,7 @@ static const struct test { const char *name; long frames; const char *script; } 
 /* what survives the game's power on: kept in exec memory, its address in .keep */
 struct result { long frames, bad, first_bad, max_us, max_frame, first_us, over90, over100, aborted, noref; unsigned long long sum_us; uint32_t dmas, commands;
                 long draw_max, draw_max_frame, late, late_shown; unsigned long long draw_sum;
-                long skipped, slip, deferred, und_behind, und_est; };   /* (SKIP: passes not drawn, and vblanks the game's time fell behind by) */   /* (SHOW: the drawing's time, passes shown late) */
+                long skipped, slip, deferred, und_behind, und_est, und_ahead; };   /* (SKIP: passes not drawn, and vblanks the game's time fell behind by) */   /* (SHOW: the drawing's time, passes shown late) */
 struct keep {
     void *sys, *dos, *timer;
     const uint8_t *rom;
@@ -374,7 +374,7 @@ void plat_frame_done(long frame)
          * again, a window's move) is not drawn: the cells are made while the pass has time, over the
          * passes that follow if need be, the last picture staying up (disp_obj.c obj_pending) */
         if (drawn && K->skip && objmode && obj_pending() > OBJ_HEAVY) { drawn = 0; R->deferred++; }
-        if (drawn && K->skip && !objmode && undrawn_run < 60 && draw_pending() > DRAW_HEAVY) { drawn = 0; R->deferred++; }   /* (at most a second: then drawn whole) */
+        if (drawn && K->skip && !objmode && undrawn_run < 60 && draw_pending() > DRAW_HEAVY) { drawn = 0; R->deferred++; R->und_ahead++; }   /* (at most a second: then drawn whole) */
         static uint32_t draw_waits;                       /* (the blitter waits inside the drawing, against those of the check after it) */
         uint32_t w0 = blit_wait_time;
         if (!drawn) {                                     /* (a pass not drawn: its time left goes to the next picture's work, the rink's cells and plane A's) */
@@ -743,7 +743,7 @@ static void run_one(void)
                                t->name, (unsigned long)obj.wait_start, (unsigned long)(obj.wait_start / obj.updates));
         if (K->skip) {
             ULONG took = clock_now() - due_first;
-            logf_("%s: pace: not drawn %ld: %ld behind already, %ld for the drawing's guess, %ld waiting on the rink's cells or a picture drawn ahead\n", t->name, R->skipped, R->und_behind, R->und_est, R->deferred);
+            logf_("%s: pace: not drawn %ld: %ld behind already, %ld for the drawing's guess, %ld waiting on the rink's cells or a rebuild made ahead, %ld on a composed picture drawn ahead\n", t->name, R->skipped, R->und_behind, R->und_est, R->deferred - R->und_ahead, R->und_ahead);
             logf_("%s: pace: %ld passes took %lu Genesis vblanks; the cartridge's pace (a vblank a pass, or the pass's own logic time) %lu: the game ran at %lu.%lu%% of its speed\n",
                   t->name, R->frames, took, ideal_ticks, took ? ideal_ticks * 100u / took : 0, took ? (ideal_ticks * 1000u / took) % 10 : 0);
         }

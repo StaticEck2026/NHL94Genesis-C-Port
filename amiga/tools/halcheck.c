@@ -414,6 +414,11 @@ void plat_frame_done(long frame)
     if (!skipped && getenv("HALCHECK_SKIP") && objmode && obj_pending() > 96) skipped = 1;
     if (!skipped && getenv("HALCHECK_SKIP") && !objmode && undrawn < 60 && draw_pending() > 48) skipped = 1;
     undrawn = skipped ? undrawn + 1 : 0;
+    if (objmode && getenv("HALCHECK_PENDLOG")) {           /* (each pass's rink cells and plane A cells waiting on the screen, before it is drawn) */
+        static FILE *pf;
+        if (!pf) pf = fopen(getenv("HALCHECK_PENDLOG"), "w");
+        fprintf(pf, "%ld %d\n", frame, obj_pending());
+    }
     if (skipped) {
         bg_budget = (int)((lcg >> 8) % 24u);
         if (objmode && (was_obj || obj_rebuild_waits())) obj_background(bg_more);

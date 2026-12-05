@@ -656,7 +656,7 @@ void draw_set_back(uint8_t *const planes[6])
     bg_on = 0;
     for (int k = 0; k < 6; k++) back[k] = planes ? planes[k] : 0;
 }
-static int full_waits(void) { return first || disp.layout_dirty || (disp.reg[11] & 4); }
+static int full_waits(void) { return first || disp.layout_dirty; }   /* (not the scroll by columns, register 11 bit 2: a mode every pass of which is drawn whole, kept up by passes, not ahead) */
 int draw_pending(void)
 {
     if (!have_back) return 0;
