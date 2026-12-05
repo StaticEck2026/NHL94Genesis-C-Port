@@ -188,7 +188,7 @@ void plat_frame_done(long frame)
                     ULONG v = draw_hist[kind][i];
                     if (v > top) { est = top; top = v; } else if (v > est) est = v;
                 }
-                if (clock_now() + (est + T - 1) / T > next_due + 2) drawn = 0;
+                if (clock_now() + (est + T - 1) / T > next_due + 1) drawn = 0;
             }
         }
         int objmode = obj_chip && obj_scene();
