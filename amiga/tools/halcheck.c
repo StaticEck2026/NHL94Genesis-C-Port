@@ -11,6 +11,7 @@
 #include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include "pack.h"
 #include <string.h>
 #include "game.h"
 #include "mem.h"
@@ -481,6 +482,18 @@ int main(int argc, char **argv_in)
     argc = nargs;
     if (argc < 4) { fprintf(stderr, "usage: halcheck [-o RAM_HASHES] [-i INTENT_HASHES] [-p PLANE_HASHES] ROM GOLDEN FRAMES [SCRIPT]\n"); return 2; }
     if (!rom_load(argv[1])) { fprintf(stderr, "cannot load %s\n", argv[1]); return 2; }
+    if (getenv("HALCHECK_PACK")) {                        /* (the run played from an asset pack made of the ROM: the pages it leaves out blank) */
+        static uint8_t *packrom;
+        uint8_t *buf = malloc(pack_bound());
+        packrom = malloc(ROM_SIZE);
+        if (!buf || !packrom) return 2;
+        size_t n = pack_make(rom_cart, buf);
+        const char *err = pack_load(buf, n, packrom, 0);
+        if (err) { fprintf(stderr, "pack: %s\n", err); return 2; }
+        printf("halcheck: played from an asset pack of %lu bytes\n", (unsigned long)n);
+        rom_cart = packrom;
+        free(buf);
+    }
     golden = fopen(argv[2], "r");
     frames_wanted = atol(argv[3]);
     if (argc > 4 && !load_script(argv[4])) return 2;
