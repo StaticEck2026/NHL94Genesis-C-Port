@@ -478,7 +478,7 @@ static void a_ranges(void)
 
 /* all: every cell looked at, its entry against the one it was drawn from (the window moved: a cell of
  * plane A is the window's now, or the other way round) */
-static void a_changes(int tiles, int all)
+static void a_changes(int tiles, int all, int (*more)(void))
 {
     int over = 0;
     for (int cy = 0; cy < SH / 8; cy++) {
@@ -506,6 +506,7 @@ static void a_changes(int tiles, int all)
                 run0 = -1;
             }
         }
+        if (more && !more()) break;                       /* (the pass's time is up: the rest at the next look; done cells compare equal) */
     }
     if (over) a_ver++;                                    /* (too many: plane A drawn again in full) */
     a_ranges();
@@ -962,8 +963,14 @@ int obj_pending(void)
 void obj_background(int (*more)(void))
 {
     if (rink_layout_waits()) return;
+    WPX = disp.width;
+    SW = WPX / 8;
     waited = 0;
+    rink_take();
     rink_visible(scene_px0(), disp.vs[1] & 255, more);
+    /* then plane A's changed cells (the game's writes, the window's move), while there is time: a cell
+     * drawn here compares equal at the next look, so what is left is all that is done again */
+    if (more() && (disp.plane_dirty[0] || disp.plane_dirty[2] || disp.layout_dirty)) a_changes(0, disp.layout_dirty, more);
 }
 
 static uint32_t ph_last;
@@ -1024,8 +1031,8 @@ void obj_update(void)
         rink_visible(scene_px0(), d->vs[1] & 255, 0);
         uint32_t t2 = obj_clock ? obj_clock() : 0;
         int tiles_a = tiles && a_tiles_changed();         /* (a tile plane A or the window uses changed: every cell of A looked at) */
-        if (a_redo) { a_changes(tiles_a, 1); obj.a_redos++; }   /* (the cells whose entry is another now: as any change of plane A) */
-        else if (d->plane_dirty[0] || d->plane_dirty[2] || tiles_a) a_changes(tiles_a, 0);
+        if (a_redo) { a_changes(tiles_a, 1, 0); obj.a_redos++; }   /* (the cells whose entry is another now: as any change of plane A) */
+        else if (d->plane_dirty[0] || d->plane_dirty[2] || tiles_a) a_changes(tiles_a, 0, 0);
         if (obj_clock) { uint32_t t3 = obj_clock(); obj.ph_rink += t2 - t1; obj.ph_a += t3 - t2; }
     }
     PHASE(0);
