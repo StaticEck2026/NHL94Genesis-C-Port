@@ -303,6 +303,8 @@ static uint16_t *times;
 static UBYTE *obj_chip, *obj_a, *obj_spr, *win_planes, *snd_chip;
 static int obj_slots;                            /* (the sprite image slots: 128, 64 without Fast RAM) */
 static int sound_on;                             /* (SHOW: sound.c plays the game's sound on Paula) */             /* (SHOW: the scrolled scene's bitmaps in Chip RAM; the window for the planes' hash) */
+static struct spike { long frame; uint32_t lines, rebuild, rink, a, redo, rb, ph[6], wait, cells, acells, blits; } spikes[48];   /* (SHOW: the drawings over 3 frames, by part) */
+static int n_spike;
 static int was_obj;                          /* (SHOW: each pass's logic and drawing in raster lines, for NAME.drw) */                   /* (SHOW: the time base is the beam, raster lines; the E clock stops while the machine is taken) */
 static long line_ns(void) { return screen_pal ? 64000 : 63556; }
 #define OVER_MAX 4096
@@ -368,7 +370,18 @@ void plat_frame_done(long frame)
             R->skipped++;
             if (K->skip && !passing && objmode && was_obj && clock_now() < next_due) { bg_due = next_due; obj_background(bg_more); }
         }
-        else if (objmode) { obj_update(); was_obj = 1; draw_waits += blit_wait_time - w0; draw_wait_total = draw_waits; }
+        else if (objmode) {
+            struct obj o0 = obj;
+            obj_update(); was_obj = 1; draw_waits += blit_wait_time - w0; draw_wait_total = draw_waits;
+            ULONG dl_ = screen_lines() - t1;              /* (SHOW: a drawing of more than 3 frames noted by its parts, logged at the end) */
+            if (dl_ > 3u * (ULONG)screen_frame_lines() && n_spike < 48) {
+                struct spike *k = &spikes[n_spike++];
+                k->frame = frame; k->lines = dl_; k->rebuild = obj.ph_rebuild - o0.ph_rebuild; k->rink = obj.ph_rink - o0.ph_rink;
+                k->a = obj.ph_a - o0.ph_a; k->redo = obj.a_redos - o0.a_redos; k->rb = obj.rebuilds - o0.rebuilds;
+                for (int q = 0; q < 6; q++) k->ph[q] = obj.ph[q] - o0.ph[q];
+                k->wait = blit_wait_time - w0; k->cells = obj.rink_cells - o0.rink_cells; k->acells = obj.a_cells - o0.a_cells; k->blits = obj.w_restore + obj.w_recut + obj.w_a + obj.w_sprite - o0.w_restore - o0.w_recut - o0.w_a - o0.w_sprite;
+            }
+        }
         else {
             if (was_obj) { obj_leave(); draw_invalidate(); was_obj = 0; }
             draw_update();
@@ -712,6 +725,12 @@ static void run_one(void)
                                (unsigned long)obj.ph_rebuild, (unsigned long)obj.rebuilds, (unsigned long)obj.ph_rink, (unsigned long)obj.ph_a, (unsigned long)obj.wait_start);
         if (obj.rebuilds) logf_("%s: SHOW: the rebuilds by part, raster lines: the stale tiles before %lu, the rink %lu, plane A %lu, the wait %lu, the buffers copied %lu; plane A alone drawn again %lu times (the window moved)\n", t->name,
                                 (unsigned long)obj.rb[0], (unsigned long)obj.rb[1], (unsigned long)obj.rb[2], (unsigned long)obj.rb[3], (unsigned long)obj.rb[4], (unsigned long)obj.a_redos);
+        for (int q = 0; q < n_spike; q++) {
+            const struct spike *k = &spikes[q];
+            logf_("%s: SHOW: long drawing at pass %ld, %lu lines: rebuilds %lu (%lu), rink cells %lu (%lu made), plane A %lu (%lu cells, %lu redrawn whole); phases %lu %lu %lu %lu %lu %lu; blitter waits %lu; words blitted %lu\n", t->name,
+                  k->frame, (unsigned long)k->lines, (unsigned long)k->rebuild, (unsigned long)k->rb, (unsigned long)k->rink, (unsigned long)k->cells, (unsigned long)k->a, (unsigned long)k->acells, (unsigned long)k->redo,
+                  (unsigned long)k->ph[0], (unsigned long)k->ph[1], (unsigned long)k->ph[2], (unsigned long)k->ph[3], (unsigned long)k->ph[4], (unsigned long)k->ph[5], (unsigned long)k->wait, (unsigned long)k->blits);
+        }
         logf_("%s: SHOW: waits for the blitter: %lu raster lines in blit_wait (%lu of them inside the scrolled scene's drawing), %lu with the queue full\n", t->name,
               (unsigned long)blit_wait_time, (unsigned long)draw_wait_total, (unsigned long)blit_full_time);
     } else if (profiling) {
