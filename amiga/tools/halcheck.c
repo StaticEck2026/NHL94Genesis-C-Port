@@ -417,11 +417,13 @@ void plat_frame_done(long frame)
     if (objmode && getenv("HALCHECK_PENDLOG")) {           /* (each pass's rink cells and plane A cells waiting on the screen, before it is drawn) */
         static FILE *pf;
         if (!pf) pf = fopen(getenv("HALCHECK_PENDLOG"), "w");
-        fprintf(pf, "%ld %d\n", frame, obj_pending());
+        { int pn = obj_pending(); fprintf(pf, "%ld %d %u %d %d\n", frame, pn, obj.pend_rink, disp.layout_dirty, (int)disp.layout_regs); }
     }
     if (skipped) {
         bg_budget = (int)((lcg >> 8) % 24u);
-        if (objmode && (was_obj || obj_rebuild_waits())) obj_background(bg_more);
+        if (objmode && (was_obj || obj_rebuild_waits())) {
+            obj_background(bg_more);
+        }
         else if (!objmode) {
             if (was_obj) { obj_leave(); draw_invalidate(); was_obj = 0; }
             draw_background(bg_more);

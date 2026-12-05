@@ -532,7 +532,7 @@ static void a_changes(int tiles, int all, int (*more)(void))
         }
         int w0, w1;
         window_span(cy * 8, &w0, &w1);                    /* (the window's columns are whole cells: once a row) */
-        int run0 = -1;
+        int run0 = -1, did = 0;
         for (int cx = 0; cx <= SW; cx++) {
             int ch = 0;
             if (cx < SW) {
@@ -546,9 +546,10 @@ static void a_changes(int tiles, int all, int (*more)(void))
                 a_run(cy, run0, cx - 1, w0, w1);
                 for (int b = 0; b < 2; b++) add(apend[b], &napend[b], &over, run0 * 8, cy * 8, (cx - run0) * 8, 8);
                 run0 = -1;
+                did = 1;
             }
         }
-        if (more && !more()) break;                       /* (the pass's time is up: the rest at the next look; done cells compare equal) */
+        if (did && more && !more()) break;               /* (the pass's time is up: the rest at the next look; done cells compare equal. A row with nothing to do is not counted: the rows below it must be reached) */
     }
     if (over) a_ver++;                                    /* (too many: plane A drawn again in full) */
     a_ranges();
@@ -1083,6 +1084,7 @@ int obj_pending(void)
         uint64_t m = rk_stale[(r0 + j) & 31] & vis;
         n += __builtin_popcount((uint32_t)m) + __builtin_popcount((uint32_t)(m >> 32));
     }
+    obj.pend_rink = (uint32_t)n;
     /* and plane A's cells whose entry is not the one drawn (written by the game, or the window moved) */
     if (disp.plane_dirty[0] || disp.plane_dirty[2] || disp.layout_dirty) {
         int all = disp.layout_dirty;
