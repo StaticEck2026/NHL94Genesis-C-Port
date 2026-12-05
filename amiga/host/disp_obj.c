@@ -1073,7 +1073,7 @@ static int rink_layout_waits(void)
 }
 int obj_pending(void)
 {
-    if (rink_layout_waits()) return pre.ready && pre_same() ? 0 : 0x7FFF;   /* (a rebuild comes: made ahead over passes not drawn, the last picture staying up) */
+    if (rink_layout_waits() && !(pre.ready && pre_same())) return 0x7FFF;   /* (a rebuild comes: made ahead over passes not drawn, the last picture staying up; once made, what changed since is counted as for any pass) */
     WPX = disp.width;
     SW = WPX / 8;
     rink_take();
@@ -1105,7 +1105,7 @@ int obj_pending(void)
 }
 void obj_background(int (*more)(void))
 {
-    if (rink_layout_waits()) { pre_work(more); return; }
+    if (rink_layout_waits() && (!pre_work(more) || !more())) return;   /* (a rebuild comes: made ahead first, then what changed since as for any pass) */
     WPX = disp.width;
     SW = WPX / 8;
     waited = 0;
