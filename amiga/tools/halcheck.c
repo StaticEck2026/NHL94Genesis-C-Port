@@ -68,6 +68,7 @@ static unsigned long n_words, n_block_words, n_bytes, n_fill, n_cram, frame_vwor
  * golden check, into this side's copy of VRAM */
 void plat_vram_byte(uint16_t a, uint8_t b) { intent_byte(a, b); disp_vram_byte(a, b); vput(a, b); n_bytes++; }
 uint8_t plat_vram_read(uint16_t a) { return vram[a]; }
+void plat_sprite_art(const uint32_t *tiles, const uint16_t *tw) { disp_sprite_art(tiles, tw); }
 void plat_vram_block(uint16_t a, const uint8_t *src, uint32_t words) { intent_block(a, src, words); disp_vram_block(a, src, words); for (uint32_t k = 0; k < 2 * words; k++) vput((uint16_t)(a + k), src[k]); n_block_words += words; }
 void plat_vram_word(uint16_t a, uint16_t w) { intent_word(a, w); disp_vram_word(a, w); vput(a, (uint8_t)(w >> 8)); vput((uint16_t)(a + 1), (uint8_t)w); n_words++; }
 void plat_vram_long(uint16_t a, uint32_t v) { intent_long(a, v); disp_vram_long(a, v); for (int k = 0; k < 4; k++) vput((uint16_t)(a + k), (uint8_t)(v >> (24 - 8 * k))); n_words += 2; }
