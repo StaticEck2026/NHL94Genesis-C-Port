@@ -69,6 +69,15 @@ $(B)/NHL94VFY: $(B)/NHL94VFY.elf tools/elf2hunk.py
 verify: $(B)/NHL94VFY
 verify-disks: $(B)/NHL94AGA $(B)/NHL94VFY tools/mkverify.sh tools/mkadf.sh
 	tools/mkverify.sh "$(CURDIR)/$(ROM)" $(B) $(VERSION)
+# NHL94RUN: the one-disk build's launcher (tools/mkonedisk.sh): unpacks the game and the asset pack into RAM:
+ROBJS   := $(B)/start.o $(B)/run.o $(B)/inflate.o $(B)/libc_amiga.o $(B)/libc.o
+$(B)/run.o $(B)/inflate.o: $(B)/%.o: host/%.c host/inflate.h host/libc_amiga.h host/amiga.h
+	$(CC) $(GFLAGS) -c $< -o $@
+$(B)/NHL94RUN.elf: $(ROBJS) host/amiga.ld
+	$(CC) -mcpu=68020 -msoft-float $(GOPT) -flto -fno-pic -nostdlib -static -Wl,-T,host/amiga.ld -Wl,--emit-relocs \
+	    -Wl,--build-id=none -Wl,-Map,$(B)/NHL94RUN.map -o $@ $(ROBJS) -lgcc
+$(B)/NHL94RUN: $(B)/NHL94RUN.elf tools/elf2hunk.py
+	$(PY) tools/elf2hunk.py $< $@
 $(B)/%.o: host/%.S
 	@mkdir -p $(B)
 	$(CC) -mcpu=68020 -c $< -o $@

@@ -39,7 +39,7 @@ static uint32_t planar_row(const uint8_t *p)
     return v;
 }
 
-size_t pack_make(const uint8_t *rom, uint8_t *out)
+static size_t make(const uint8_t *rom, uint8_t *out, int full)
 {
     uint8_t *p = out + PACK_HEAD;
     uint8_t *info = p;                                    /* INFO: the dump's CRC32; each page left out, and the sum of its longs */
@@ -54,21 +54,25 @@ size_t pack_make(const uint8_t *rom, uint8_t *out)
     uint8_t *data = p;                                    /* DATA */
     for (unsigned pg = 0; pg < PACK_ROM / PACK_PAGE; pg++)
         if (kept(pg)) { memcpy(p, rom + pg * PACK_PAGE, PACK_PAGE); p += PACK_PAGE; }
-    uint8_t *tiles = p;                                   /* TILE: each block's number, phase, two spare bytes, its 256 tiles' rows converted */
+    uint8_t *tiles = p, *waves = p;
+    if (full) {
+    tiles = p;                                            /* TILE: each block's number, phase, two spare bytes, its 256 tiles' rows converted */
     for (int i = 0; i < PACK_TILE_BLOCKS; i++) {
         unsigned b = pack_tile_block[i][0], ph = pack_tile_block[i][1];
         p[0] = (uint8_t)(b >> 8); p[1] = (uint8_t)b; p[2] = (uint8_t)ph; p[3] = 0; p += 4;
         const uint8_t *src = rom + b * 8192 + ph;
         for (int r = 0; r < 256 * 8; r++, src += 4, p += 4) put32(p, planar_row(src));
     }
-    uint8_t *waves = p;                                   /* WAVE: each FM patch rendered (fmpatch.c, the same function), its five lengths */
+    waves = p;                                            /* WAVE: each FM patch rendered (fmpatch.c, the same function), its five lengths */
     for (int i = 0; i < PACK_PATCHES; i++)
         for (int j = 0; j < 5; j++) { fm_render(rom + PACK_PATCH_AT + (uint32_t)i * 32u, 128 >> j, (int8_t *)p); p += 128 >> j; }
+    }
     memcpy(out, "NHL94PAK", 8);
     put32(out + 8, PACK_VERSION);
-    put32(out + 12, PACK_CHUNKS);
+    int chunks = full ? PACK_CHUNKS : 2;                  /* (without TILE and WAVE: the program makes them as it goes) */
+    put32(out + 12, (uint32_t)chunks);
     struct { const char *id; uint8_t *at; size_t n; } ch[PACK_CHUNKS] = { { "INFO", info, (size_t)(data - info) }, { "DATA", data, (size_t)(tiles - data) }, { "TILE", tiles, (size_t)(waves - tiles) }, { "WAVE", waves, (size_t)(p - waves) } };
-    for (int i = 0; i < PACK_CHUNKS; i++) {
+    for (int i = 0; i < chunks; i++) {
         uint8_t *e = out + 16 + 16 * i;
         memcpy(e, ch[i].id, 4);
         put32(e + 4, (uint32_t)(ch[i].at - out));
@@ -93,6 +97,9 @@ static const uint8_t *chunk(const uint8_t *pack, size_t n, const char *id, uint3
     *err = "a chunk is missing";
     return 0;
 }
+
+size_t pack_make(const uint8_t *rom, uint8_t *out) { return make(rom, out, 1); }
+size_t pack_make_data(const uint8_t *rom, uint8_t *out) { return make(rom, out, 0); }
 
 const uint8_t *pack_tiles(const uint8_t *pack, size_t n, uint32_t *len)
 {

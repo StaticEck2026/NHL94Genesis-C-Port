@@ -1,6 +1,8 @@
 /* The asset pack from your own cartridge dump, on the host (amiga/host/pack.h; on the Amiga, NHL94VFY
  * INSTALL makes the same). Private, as the dump is: never in git, never on a released disk.
- * Usage: mkpack DUMP OUT.pak [HALF1 HALF2]  (the halves: for the two floppies NHL94PAKA and NHL94PAKB) */
+ * Usage: mkpack [-d] DUMP OUT.pak [HALF1 HALF2]  (the halves: for the two floppies NHL94PAKA and NHL94PAKB;
+ * -d: INFO and DATA only, the one-disk build's, amiga/tools/mkonedisk.sh) */
+#include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include "pack.h"
@@ -17,6 +19,8 @@ static int save(const char *path, const uint8_t *b, size_t n)
 
 int main(int argc, char **argv)
 {
+    int data_only = argc > 1 && !strcmp(argv[1], "-d");
+    if (data_only) { argv++; argc--; }
     if (argc != 3 && argc != 5) { fprintf(stderr, "usage: mkpack DUMP OUT.pak [HALF1 HALF2]\n"); return 2; }
     static uint8_t rom[ROM_BYTES + 1];
     FILE *f = fopen(argv[1], "rb");
@@ -28,7 +32,7 @@ int main(int argc, char **argv)
     }
     uint8_t *pk = malloc(pack_bound()), *back = malloc(ROM_BYTES);
     if (!pk || !back) return 1;
-    size_t pn = pack_make(rom, pk);
+    size_t pn = data_only ? pack_make_data(rom, pk) : pack_make(rom, pk);
     const char *err = pack_load(pk, pn, back, 0);         /* (read back, as the Amiga will) */
     if (err) { fprintf(stderr, "mkpack: the pack does not read back: %s\n", err); return 1; }
     if (!save(argv[2], pk, pn)) return 1;

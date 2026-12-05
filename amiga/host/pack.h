@@ -22,6 +22,7 @@ uint32_t pack_crc32(const uint8_t *b, size_t n);
 size_t pack_bound(void);                                       /* the largest a pack can be, bytes */
 /* the pack of a 1 MB cartridge image into out (pack_bound() bytes): its length */
 size_t pack_make(const uint8_t *rom, uint8_t *out);
+size_t pack_make_data(const uint8_t *rom, uint8_t *out);  /* INFO and DATA only (the one-disk build: TILE and WAVE made as the game goes) */
 /* a pack into a 1 MB cartridge image (the pages it does not keep zero): 0 if good, else what is wrong */
 const char *pack_load(const uint8_t *pack, size_t n, uint8_t *rom, uint32_t *crc);
 /* the TILE chunk (checked), NULL if absent or not this program's; and each block of it to fn */

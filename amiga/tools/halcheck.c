@@ -489,7 +489,7 @@ int main(int argc, char **argv_in)
         uint8_t *buf = malloc(pack_bound());
         packrom = malloc(ROM_SIZE);
         if (!buf || !packrom) return 2;
-        size_t n = pack_make(rom_cart, buf);
+        size_t n = !strcmp(getenv("HALCHECK_PACK"), "data") ? pack_make_data(rom_cart, buf) : pack_make(rom_cart, buf);   /* (data: the one-disk build's, INFO and DATA only) */
         const char *err = pack_load(buf, n, packrom, 0);
         if (err) { fprintf(stderr, "pack: %s\n", err); return 2; }
         printf("halcheck: played from an asset pack of %lu bytes\n", (unsigned long)n);
