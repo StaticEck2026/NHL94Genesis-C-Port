@@ -63,6 +63,8 @@ void disp_vram_byte(uint16_t a, uint8_t b);
 void disp_vram_word(uint16_t a, uint16_t w);
 void disp_vram_long(uint16_t a, uint32_t v);
 void disp_vram_block(uint16_t a, const uint8_t *src, uint32_t words);
+void disp_tile_block(unsigned b, unsigned ph, const uint8_t *rows);   /* a tile cache block made ahead (the asset pack's TILE) */
+int disp_tile_phase(unsigned b);                          /* the cartridge tile cache's block b: its phase (0-31), -1 if not made */
 void disp_cartridge(const uint8_t *rom, uint32_t size);
 extern int disp_any_stale;                /* some tiles of the sprite table's area are behind VRAM (made again when read: below) */
 extern unsigned disp_stale_lo, disp_stale_hi;

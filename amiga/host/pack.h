@@ -7,7 +7,10 @@
  * each chunk's id (four letters), offset and length in the file and CRC32 (longs each). Chunks:
  *   INFO  the dump's CRC32 (the cartridge it was made from); then for each page left out, its address and
  *         the sum of its longs (the power-on check's: written in the blank page's first long)
- *   DATA  the cartridge's pages the game reads (amiga/host/pack_pages.h), page after page in order */
+ *   DATA  the cartridge's pages the game reads (amiga/host/pack_pages.h), page after page in order
+ *   TILE  the display's tile cache, made ahead (amiga/host/disp_core.c tile_planar): for each block in
+ *         pack_pages.h's list, its number (a word), its tiles' start in 32 (a byte), a spare byte, then
+ *         its 256 tiles' rows as planar longs (8 KB) */
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -19,3 +22,6 @@ size_t pack_bound(void);                                       /* the largest a 
 size_t pack_make(const uint8_t *rom, uint8_t *out);
 /* a pack into a 1 MB cartridge image (the pages it does not keep zero): 0 if good, else what is wrong */
 const char *pack_load(const uint8_t *pack, size_t n, uint8_t *rom, uint32_t *crc);
+/* the TILE chunk (checked), NULL if absent or not this program's; and each block of it to fn */
+const uint8_t *pack_tiles(const uint8_t *pack, size_t n, uint32_t *len);
+void pack_tiles_each(const uint8_t *tiles, uint32_t len, void (*fn)(unsigned block, unsigned phase, const uint8_t *rows));

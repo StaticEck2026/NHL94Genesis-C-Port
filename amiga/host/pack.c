@@ -5,7 +5,7 @@
 
 #define PACK_ROM 0x100000u
 #define PACK_PAGE 4096u
-#define PACK_CHUNKS 2
+#define PACK_CHUNKS 3
 #define PACK_HEAD (8 + 4 + 4 + PACK_CHUNKS * 16)
 
 static int kept(unsigned p) { return pack_pages[p >> 5] >> (p & 31) & 1; }
@@ -22,7 +22,18 @@ uint32_t pack_crc32(const uint8_t *b, size_t n)
     return ~c;
 }
 
-size_t pack_bound(void) { return PACK_HEAD + 4 + 8 * (PACK_ROM / PACK_PAGE) + PACK_ROM; }
+size_t pack_bound(void) { return PACK_HEAD + 4 + 8 * (PACK_ROM / PACK_PAGE) + PACK_ROM + PACK_TILE_BLOCKS * (4 + 8192); }
+
+/* a row of a tile (its four bytes as the game keeps them: two pixels a byte, the left in the high nibble)
+ * as the display's planar row: byte k is plane k, the left pixel bit 7 (disp_core.c's c2p, the same bits) */
+static uint32_t planar_row(const uint8_t *p)
+{
+    uint32_t v = 0;
+    for (int i = 0; i < 4; i++)
+        for (int k = 0; k < 4; k++)
+            v |= (uint32_t)(((p[i] >> (4 + k)) & 1) << (7 - 2 * i) | ((p[i] >> k) & 1) << (6 - 2 * i)) << (24 - 8 * k);
+    return v;
+}
 
 size_t pack_make(const uint8_t *rom, uint8_t *out)
 {
@@ -39,10 +50,17 @@ size_t pack_make(const uint8_t *rom, uint8_t *out)
     uint8_t *data = p;                                    /* DATA */
     for (unsigned pg = 0; pg < PACK_ROM / PACK_PAGE; pg++)
         if (kept(pg)) { memcpy(p, rom + pg * PACK_PAGE, PACK_PAGE); p += PACK_PAGE; }
+    uint8_t *tiles = p;                                   /* TILE: each block's number, phase, two spare bytes, its 256 tiles' rows converted */
+    for (int i = 0; i < PACK_TILE_BLOCKS; i++) {
+        unsigned b = pack_tile_block[i][0], ph = pack_tile_block[i][1];
+        p[0] = (uint8_t)(b >> 8); p[1] = (uint8_t)b; p[2] = (uint8_t)ph; p[3] = 0; p += 4;
+        const uint8_t *src = rom + b * 8192 + ph;
+        for (int r = 0; r < 256 * 8; r++, src += 4, p += 4) put32(p, planar_row(src));
+    }
     memcpy(out, "NHL94PAK", 8);
     put32(out + 8, PACK_VERSION);
     put32(out + 12, PACK_CHUNKS);
-    struct { const char *id; uint8_t *at; size_t n; } ch[PACK_CHUNKS] = { { "INFO", info, (size_t)(data - info) }, { "DATA", data, (size_t)(p - data) } };
+    struct { const char *id; uint8_t *at; size_t n; } ch[PACK_CHUNKS] = { { "INFO", info, (size_t)(data - info) }, { "DATA", data, (size_t)(tiles - data) }, { "TILE", tiles, (size_t)(p - tiles) } };
     for (int i = 0; i < PACK_CHUNKS; i++) {
         uint8_t *e = out + 16 + 16 * i;
         memcpy(e, ch[i].id, 4);
@@ -67,6 +85,18 @@ static const uint8_t *chunk(const uint8_t *pack, size_t n, const char *id, uint3
     }
     *err = "a chunk is missing";
     return 0;
+}
+
+const uint8_t *pack_tiles(const uint8_t *pack, size_t n, uint32_t *len)
+{
+    const char *err = 0;
+    const uint8_t *t = chunk(pack, n, "TILE", len, &err);
+    return t && *len == (uint32_t)PACK_TILE_BLOCKS * (4 + 8192) ? t : 0;
+}
+
+void pack_tiles_each(const uint8_t *tiles, uint32_t len, void (*fn)(unsigned block, unsigned phase, const uint8_t *rows))
+{
+    for (uint32_t o = 0; o + 4 + 8192 <= len; o += 4 + 8192) fn((unsigned)tiles[o] << 8 | tiles[o + 1], tiles[o + 2], tiles + o + 4);
 }
 
 const char *pack_load(const uint8_t *pack, size_t n, uint8_t *rom, uint32_t *crc)

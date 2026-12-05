@@ -12,6 +12,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "pack.h"
+static const uint8_t *pack_tile_chunk;
+static uint32_t pack_tile_len;
 #include <string.h>
 #include "game.h"
 #include "mem.h"
@@ -492,7 +494,7 @@ int main(int argc, char **argv_in)
         if (err) { fprintf(stderr, "pack: %s\n", err); return 2; }
         printf("halcheck: played from an asset pack of %lu bytes\n", (unsigned long)n);
         rom_cart = packrom;
-        free(buf);
+        pack_tile_chunk = pack_tiles(buf, n, &pack_tile_len);   /* (buf kept: the tile cache's blocks made ahead) */
     }
     golden = fopen(argv[2], "r");
     frames_wanted = atol(argv[3]);
@@ -509,6 +511,7 @@ int main(int argc, char **argv_in)
     core_power_on(0);
     disp_reset();
     disp_cartridge(rom_ptr(0), ROM_SIZE);                  /* (I-9: its tiles converted once) */
+    if (pack_tile_chunk) pack_tiles_each(pack_tile_chunk, pack_tile_len, disp_tile_block);
     static uint8_t planes[6][DRAW_PLANE_BYTES];
     uint8_t *const pp[6] = { planes[0], planes[1], planes[2], planes[3], planes[4], planes[5] };
     draw_reset(pp);
@@ -520,6 +523,11 @@ int main(int argc, char **argv_in)
     if (planes_out) fclose(planes_out);
     if (audio_out) fclose(audio_out);
     if (stats) fclose(stats);
+    if (getenv("HALCHECK_TILEMAP")) {                     /* (the cartridge tile cache's blocks this run made, for amiga/tools/mkpages.py) */
+        FILE *tm = fopen(getenv("HALCHECK_TILEMAP"), "a");
+        for (unsigned b = 0; tm && b < 0x100000 / 32 / 256 + 1; b++) if (disp_tile_phase(b) >= 0) fprintf(tm, "%u %d\n", b, disp_tile_phase(b));
+        if (tm) fclose(tm);
+    }
     printf("halcheck %s: %ld frames checked, RAM differs in %ld, VDP in %ld; %ld passes with display requests", argv[2], checked, bad_ram, bad_vdp, intent_passes);
     if (first_bad >= 0) printf(", first at frame %ld", first_bad);
     printf("; picture differs in %ld", bad_pic);

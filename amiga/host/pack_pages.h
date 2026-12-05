@@ -3,3 +3,7 @@
 #pragma once
 #include <stdint.h>
 static const uint32_t pack_pages[8] = { 0xFFEBC3FFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu };
+/* the cartridge tile cache's blocks the pack carries converted (8 KB of tiles each: its number and
+ * the tiles' start in 32), 52 of them */
+#define PACK_TILE_BLOCKS 52
+static const uint8_t pack_tile_block[PACK_TILE_BLOCKS][2] = { { 37, 10 }, { 38, 10 }, { 39, 6 }, { 41, 20 }, { 43, 4 }, { 44, 4 }, { 46, 4 }, { 47, 4 }, { 48, 4 }, { 49, 4 }, { 50, 4 }, { 51, 4 }, { 52, 4 }, { 53, 4 }, { 54, 4 }, { 55, 4 }, { 56, 4 }, { 57, 4 }, { 58, 4 }, { 59, 4 }, { 60, 4 }, { 61, 4 }, { 62, 4 }, { 63, 4 }, { 64, 4 }, { 65, 4 }, { 66, 4 }, { 67, 4 }, { 68, 4 }, { 69, 4 }, { 70, 4 }, { 71, 4 }, { 72, 4 }, { 73, 4 }, { 79, 4 }, { 82, 30 }, { 84, 12 }, { 85, 28 }, { 86, 30 }, { 90, 10 }, { 91, 10 }, { 92, 10 }, { 93, 24 }, { 94, 6 }, { 95, 2 }, { 96, 22 }, { 97, 2 }, { 116, 10 }, { 118, 26 }, { 119, 24 }, { 121, 2 }, { 122, 2 } };

@@ -67,6 +67,7 @@ struct result { long frames, bad, first_bad, max_us, max_frame, first_us, over90
 struct keep {
     void *sys, *dos, *timer;
     const uint8_t *rom;
+    const uint8_t *tiles; uint32_t tiles_len;   /* the asset pack's TILE chunk, if loaded (pack.h) */
     char *data_snap;
     struct result r[NTESTS];
     char log[6144];
@@ -424,6 +425,7 @@ static void run_one(void)
         if (!screen_open(K->pal, K->profile)) { logf_("%s: SHOW: not enough Chip RAM for the screen\n", t->name); R->aborted = 3; return; }
         disp_reset();
         disp_cartridge(rom_ptr(0), ROM_SIZE);                  /* (I-9: its tiles converted once) */
+        if (K->tiles) pack_tiles_each(K->tiles, K->tiles_len, disp_tile_block);   /* (the asset pack's tiles, converted already) */
         draw_reset(screen_plane);
         obj_chip = (UBYTE *)CALL(SysBase, LVO_AllocMem, REG(D0, OBJ_CHIP_BYTES), REG(D1, MEMF_CHIP | MEMF_CLEAR));
         win_planes = malloc(6 * DRAW_PLANE_BYTES);
@@ -591,8 +593,10 @@ static int load_pack(uint8_t *rom)
         n = b > 0 ? a + b : -1;
     }
     if (n < 0) { free(buf); return 0; }
-    uint32_t crc = 0;
+    uint32_t crc = 0, tl = 0;
     const char *err = pack_load(buf, (size_t)n, rom, &crc);
+    const uint8_t *t = err ? 0 : pack_tiles(buf, (size_t)n, &tl);
+    if (t && (K->tiles = malloc(tl))) { memcpy((void *)K->tiles, t, tl); K->tiles_len = tl; }   /* (the tile cache's blocks made ahead: kept across power-ons) */
     free(buf);
     if (!err && crc != ROM_CRC32) err = "made from another cartridge than the US/Europe one";
     if (err) { logf_("asset pack: %s\n", err); return 0; }

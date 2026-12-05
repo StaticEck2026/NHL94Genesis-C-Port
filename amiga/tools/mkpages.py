@@ -8,6 +8,7 @@ amiga/tools/rommap.sh, the boot checksum's whole-ROM windows left out). Left out
 of the 68000's own code the port never runs. The output holds page addresses only, never a byte of
 the ROM; amiga/tools/halcheck.sh's pack mode (HALCHECK_PACK=1) proves the map: every golden run
 played from a pack, the pages outside it blank, frame for frame equal.
+The tile blocks: amiga/notes/tilemap.txt (halcheck's HALCHECK_TILEMAP over the golden runs).
 Usage: amiga/tools/mkpages.py > amiga/host/pack_pages.h"""
 import glob
 import json
@@ -51,6 +52,19 @@ def main():
     print('#pragma once')
     print('#include <stdint.h>')
     print('static const uint32_t pack_pages[8] = { %s };' % ', '.join('0x%08Xu' % b for b in bits))
+    # the tile cache's blocks to carry converted (amiga/notes/tilemap.txt: block, phase, runs that made it,
+    # from halcheck's HALCHECK_TILEMAP; the phase most runs used, a block of pages the pack keeps)
+    best = {}
+    for line in open(os.path.join(ROOT, 'amiga/notes/tilemap.txt')):
+        b, ph, n = (int(x) for x in line.split())
+        if b not in best or n > best[b][1]:
+            best[b] = (ph, n)
+    blocks = [(b, best[b][0]) for b in sorted(best)
+              if all((p in keep) for p in range(b * 2, b * 2 + 3) if p < 256) and b * 8192 + best[b][0] + 8192 <= 0x100000]
+    print('/* the cartridge tile cache\'s blocks the pack carries converted (8 KB of tiles each: its number and')
+    print(' * the tiles\' start in 32), %d of them */' % len(blocks))
+    print('#define PACK_TILE_BLOCKS %d' % len(blocks))
+    print('static const uint8_t pack_tile_block[PACK_TILE_BLOCKS][2] = { %s };' % ', '.join('{ %d, %d }' % bp for bp in blocks))
 
 
 if __name__ == '__main__':

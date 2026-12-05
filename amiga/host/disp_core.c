@@ -316,6 +316,21 @@ static uint32_t *tc_block[0x100000 / 32 / 256 + 1];        /* 256 tiles (8 KB) a
 static uint8_t tc_phase[0x100000 / 32 / 256 + 1];          /* a block's tiles start at this offset in 32 (the sprite tiles are at $5DE84) */
 static uint8_t tc_made[0x100000 / 32 / 8 + 32];
 void disp_cartridge(const uint8_t *rom, uint32_t size) { cart = rom; cart_size = size > 0x100000 ? 0x100000 : size; }
+/* a block of the tile cache made ahead (the asset pack's TILE chunk: rows as big-endian planar longs):
+ * every tile of it made. Kept by the caller for as long as the cache is used */
+void disp_tile_block(unsigned b, unsigned ph, const uint8_t *rows)
+{
+    if (b >= sizeof tc_phase || ph > 31) return;
+#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    tc_block[b] = (uint32_t *)(uintptr_t)rows;            /* (the pack's own longs: never written, every tile made) */
+#else
+    if (!tc_block[b] && !(tc_block[b] = malloc(256 * 32))) return;
+    for (int i = 0; i < 256 * 8; i++) tc_block[b][i] = (uint32_t)rows[4 * i] << 24 | (uint32_t)rows[4 * i + 1] << 16 | (uint32_t)rows[4 * i + 2] << 8 | rows[4 * i + 3];
+#endif
+    tc_phase[b] = (uint8_t)ph;
+    memset(&tc_made[b * 256 / 8], 0xFF, 256 / 8);
+}
+int disp_tile_phase(unsigned b) { return b < sizeof tc_phase && tc_block[b] ? tc_phase[b] : -1; }   /* (a block's phase, -1 if none made: amiga/tools/mkpages.py's tile map) */
 
 static const uint32_t *tile_planar(uint32_t off)          /* off: inside the cartridge, even; 0: not cached (no memory, or a block of another phase) */
 {
