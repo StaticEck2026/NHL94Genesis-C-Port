@@ -8,7 +8,13 @@
 #pragma once
 #include <stdint.h>
 
-#define OBJ_RW 104                                        /* bytes a plane line of the rink bitmaps (832 pixels: the plane's 512 and 320 again) */
+/* the rink bitmaps hold the window of the rink a match's scroll uses: rink x -32 to 416 (the golden runs'
+ * horizontal scroll stays in 0-124 of the plane's 512; a scroll past it is drawn by the composed picture),
+ * 448 pixels: buffer x = rink x + OBJ_LM, the margin for the sprites partly left of the screen. 56-byte
+ * plane rows, 336-byte lines: 8-byte aligned for FMODE 3 (amiga/notes/chip_budget.md, Bitplanes) */
+#define OBJ_RW 56                                         /* bytes a plane line of the rink bitmaps */
+#define OBJ_LM 32                                         /* pixels left of the rink's x 0 */
+#define OBJ_COLS 52                                       /* the rink's cell columns held: 0 to 51 */
 #define OBJ_RH 256
 #define OBJ_LS (OBJ_RW * 6)                               /* bytes a line: six planes interleaved */
 #define OBJ_BYTES (OBJ_LS * OBJ_RH)

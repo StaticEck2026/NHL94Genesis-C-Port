@@ -98,6 +98,7 @@ int obj_scene(void)
     if ((d->width != 256 && d->width != 320) || (d->reg[11] & 7) || d->plane_w != 64 || d->plane_h != 32 || d->vs[0]) return 0;
     if (disp_hscroll(0, 0)) return 0;
     if (d->reg[0] & 0x20) return 0;                       /* (the left column blanked: not in a match) */
+    if (((512 - disp_hscroll(0, 1)) & 511) + d->width > OBJ_COLS * 8) return 0;   /* (scrolled past the window the bitmaps hold: the composed picture) */
     /* (a 320-pixel picture without sprites stays here: sent to the composed picture, a step of the menus'
      * moving background cost 99 ms a pass there on the emulated A1200, against about 6 ms here: the
      * composer's bookkeeping a line and its bytes are dearer than the blitter's redraw of plane A) */
@@ -175,6 +176,9 @@ static void rink_run(int cy, int cx0, int cx1, int dup)
     chip_wait();
     static uint32_t tl[2][8 * 6][(64 + 4) / 4];
     enum { TS = sizeof tl[0][0] };                        /* (bytes from one plane row of the staging to the next) */
+    if (cx1 > OBJ_COLS - 1) cx1 = OBJ_COLS - 1;           /* (the columns the bitmaps hold: the others never on the screen) */
+    if (cx1 < cx0) return;
+    (void)dup;
     int n = cx1 - cx0 + 1, par = cx0 & 1;
     obj.rink_cells += (uint32_t)n;
     const uint16_t *cells = &disp.cell[1][cy * 64];
@@ -213,14 +217,12 @@ static void rink_run(int cy, int cx0, int cx1, int dup)
 #endif
     uint64_t run = col_mask(cx0, cx1);
     rink_hi_row[cy] = (rink_hi_row[cy] & ~run) | ((uint64_t)hbits[1] << 32 | hbits[0]);
-    int n1 = dup && cx0 < 40 ? (cx1 < 40 ? cx1 : 39) - cx0 + 1 : 0;   /* (dup 0: the copy at 64 left to the caller) */
     for (int r = 0; r < 8; r++)
         for (int k = 0; k < 6; k++) {
-            uint32_t o = (uint32_t)(cy * 8 + r) * OBJ_LS + (uint32_t)k * OBJ_RW + (uint32_t)cx0;
+            uint32_t o = (uint32_t)(cy * 8 + r) * OBJ_LS + (uint32_t)k * OBJ_RW + (uint32_t)(cx0 + OBJ_LM / 8);
             const uint8_t *sl = (const uint8_t *)tl[0][r * 6 + k] + par, *sh = (const uint8_t *)tl[1][r * 6 + k] + par;
             copy_run(obj.rink + o, sl, n);
             if (hseen) copy_run(obj.rink_hi + o, sh, n);   /* (clear before and after: as it is) */
-            if (n1) { copy_run(obj.rink + o + 64, sl, n1); if (hseen) copy_run(obj.rink_hi + o + 64, sh, n1); }
         }
 }
 
@@ -901,14 +903,11 @@ static void mark_rect(uint8_t *rows, const struct rect *r)   /* the screen pixel
     if (end > 256) mark_lines(rows, 0, end - 256, x0, x1);
 }
 
-/* the buffers' pixel at the screen's left edge. (The buffer's first 320 pixels are there again from
- * 512: a 256-pixel picture at the left edge is shown from that copy, so that the sprites partly left of
- * the screen are blitted, not drawn by the CPU after the blitter's queue has run out) */
+/* the buffers' pixel at the screen's left edge: the rink's x there plus the left margin (OBJ_LM, where
+ * the sprites partly left of the screen are blitted, not drawn by the CPU) */
 static int scene_px0(void)
 {
-    int px0 = (512 - disp_hscroll(0, 1)) & 511;
-    if (px0 < 32 && px0 + 512 + WPX + 16 <= OBJ_RW * 8) px0 += 512;
-    return px0;
+    return ((512 - disp_hscroll(0, 1)) & 511) + OBJ_LM;
 }
 
 /* the rink's cells changed and not yet made (a bit each): a cell is made when it comes onto the
@@ -950,9 +949,10 @@ static uint64_t rink_vis(int px0)                         /* the plane's columns
     uint64_t vis;
     int c0 = (px0 - 24) >> 3, c1 = (px0 + WPX + 24) >> 3;
     if (c0 < 0) c0 = 0;
-    if (c1 > OBJ_RW - 1) c1 = OBJ_RW - 1;
-    if (c1 >= 64) { vis = col_mask(0, c1 - 64); if (c0 < 64) vis |= col_mask(c0, 63); else vis = col_mask(c0 - 64, c1 - 64); }
-    else vis = col_mask(c0, c1);
+    c0 -= OBJ_LM / 8; c1 -= OBJ_LM / 8;                   /* (the rink's columns) */
+    if (c0 < 0) c0 = 0;
+    if (c1 > OBJ_COLS - 1) c1 = OBJ_COLS - 1;
+    vis = c1 >= c0 ? col_mask(c0, c1) : 0;
     return vis;
 }
 
@@ -970,13 +970,11 @@ static void rink_visible(int px0, int py0, int (*more)(void))
             cx += __builtin_ctz(w);
             int e = cx;
             while (e < 64 && (e < 32 ? lo >> e & 1 : hi >> (e - 32) & 1)) e++;
-            int y = cy * 8, x0 = cx * 8, x1 = e * 8;
+            int y = cy * 8, x0 = cx * 8 + OBJ_LM, x1 = e * 8 + OBJ_LM;
             rink_run(cy, cx, e - 1, 1);
             rk_stale[cy] &= ~col_mask(cx, e - 1);
-            for (int b = 0; b < 2; b++) {                 /* (the run's restore: one rectangle, and its copy at 512 for the first 320 pixels) */
+            for (int b = 0; b < 2; b++)                   /* (the run's restore) */
                 add(chg[b], &nchg[b], &full[b], x0, y, x1 - x0, 8);
-                if (x0 < 320) add(chg[b], &nchg[b], &full[b], x0 + 512, y, (x1 < 320 ? x1 : 320) - x0, 8);
-            }
             cx = e;
             if (more && !more()) return;
         }
@@ -1088,12 +1086,9 @@ void obj_update(void)
         d->any_tile_dirty_s = 0;
         uint32_t r2 = obj_clock ? obj_clock() : 0;
         uint32_t r3 = obj_clock ? obj_clock() : 0;
-        /* the blitter copies: the rink's first 320 pixels again at 512 (the bitmap and its mask), then
-         * the rink into both buffers (Chip RAM the CPU writes at about 2 MB/s with the screen up) */
-        if (rink_redo) {
-            blit_area(obj.rink + 64, obj.rink, 20, OBJ_RH * 6, OBJ_RW - 40);
-            blit_area(obj.rink_hi + 64, obj.rink_hi, 20, OBJ_RH * 6, OBJ_RW - 40);
-        }
+        /* the blitter copies the rink into both buffers (Chip RAM the CPU writes at about 2 MB/s with the
+         * screen up) */
+
         blit_area(obj.buf[0], obj.rink, OBJ_RW / 2, OBJ_RH * 6, 0);
         blit_area(obj.buf[1], obj.rink, OBJ_RW / 2, OBJ_RH * 6, 0);
         if (obj_clock) { uint32_t r4 = obj_clock(); obj.rb[0] += r0 - ph_last; obj.rb[1] += r1 - r0; obj.rb[2] += r2 - r1; obj.rb[3] += r3 - r2; obj.rb[4] += r4 - r3; }
@@ -1163,7 +1158,10 @@ void obj_update(void)
             int y0 = sp[i].y < 0 ? 0 : sp[i].y, y1 = sp[i].y + sp[i].h > SH ? SH : sp[i].y + sp[i].h;
             if (y1 <= y0) continue;
             int x0 = obj.px0 + (sp[i].x < 0 ? 0 : sp[i].x), any = 0;
-            uint64_t cols = col_mask(x0 >> 3, (x0 + sp[i].w + 15) >> 3);   /* (its cell columns, round the rink's 64) */
+            int rc0 = (x0 >> 3) - OBJ_LM / 8, rc1 = ((x0 + sp[i].w + 15) >> 3) - OBJ_LM / 8;   /* (its cell columns of the rink) */
+            if (rc0 < 0) rc0 = 0;
+            if (rc1 > OBJ_COLS - 1) rc1 = OBJ_COLS - 1;
+            uint64_t cols = rc1 >= rc0 ? col_mask(rc0, rc1) : 0;
             for (int cy = (obj.py0 + y0) >> 3; cy <= (obj.py0 + y1 - 1) >> 3 && !any; cy++)   /* (only where the rink has high pixels) */
                 any = (rink_hi_row[cy & 31] & cols) != 0;
             if (!any) continue;
