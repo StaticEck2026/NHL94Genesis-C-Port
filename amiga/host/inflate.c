@@ -1,15 +1,19 @@
-/* RFC 1951's decoder: see inflate.h. Stored, fixed and dynamic blocks; Huffman codes decoded by
- * canonical counts (a code's length found a bit at a time), small and table-free. */
+/* RFC 1951's decoder: see inflate.h. Stored, fixed and dynamic blocks; a Huffman code of up to FB bits
+ * found at once in a table (the stream's next FB bits), a longer one by canonical counts a bit at a time. */
 #include "inflate.h"
 
 struct bits { const uint8_t *in; size_t len, pos; uint32_t buf; int n; int bad; };
 
+static void fill(struct bits *b)                          /* (as many whole bytes as fit, while there are any) */
+{
+    while (b->n <= 24 && b->pos < b->len) { b->buf |= (uint32_t)b->in[b->pos++] << b->n; b->n += 8; }
+}
+
 static int need(struct bits *b, int n)                    /* n bits (up to 16), the first in the low bit */
 {
-    while (b->n < n) {
-        if (b->pos >= b->len) { b->bad = 1; return 0; }
-        b->buf |= (uint32_t)b->in[b->pos++] << b->n;
-        b->n += 8;
+    if (b->n < n) {
+        fill(b);
+        if (b->n < n) { b->bad = 1; return 0; }
     }
     int v = (int)(b->buf & ((1u << n) - 1));
     b->buf >>= n;
@@ -17,7 +21,8 @@ static int need(struct bits *b, int n)                    /* n bits (up to 16), 
     return v;
 }
 
-struct huff { short count[16]; short sym[288]; };         /* codes of each length; the symbols in code order */
+#define FB 10                                             /* (bits looked up at once) */
+struct huff { short count[16]; short sym[288]; uint16_t fast[1 << FB]; };   /* codes of each length; the symbols in code order; the table: symbol | length << 12, 0 longer */
 
 static int build(struct huff *h, const unsigned char *lens, int n)
 {
@@ -30,11 +35,26 @@ static int build(struct huff *h, const unsigned char *lens, int n)
     off[1] = 0;
     for (int i = 1; i < 15; i++) off[i + 1] = (short)(off[i] + h->count[i]);
     for (int i = 0; i < n; i++) if (lens[i]) h->sym[off[lens[i]]++] = (short)i;
+    /* the table: each code (canonical: by length, then symbol) bit-reversed (the stream gives a code's
+     * first bit first, into the low bit), every entry whose low bits are it */
+    for (int i = 0; i < (1 << FB); i++) h->fast[i] = 0;
+    int code = 0;
+    for (int len = 1, k = 0; len <= FB; len++) {
+        for (int c = 0; c < h->count[len]; c++, k++, code++) {
+            int r = 0;
+            for (int i = 0; i < len; i++) r |= ((code >> i) & 1) << (len - 1 - i);
+            for (int i = r; i < (1 << FB); i += 1 << len) h->fast[i] = (uint16_t)(h->sym[k] | len << 12);
+        }
+        code <<= 1;
+    }
     return 0;
 }
 
 static int decode(struct bits *b, const struct huff *h)
 {
+    if (b->n < FB) fill(b);
+    unsigned e = h->fast[b->buf & ((1u << FB) - 1)];
+    if (e && (int)(e >> 12) <= b->n) { b->buf >>= e >> 12; b->n -= (int)(e >> 12); return (int)(e & 0xFFF); }
     int code = 0, first = 0, index = 0;
     for (int len = 1; len < 16; len++) {
         code |= need(b, 1);
@@ -84,7 +104,7 @@ long inflate_raw(const uint8_t *in, size_t in_len, uint8_t *out, size_t out_cap)
         int type = need(&b, 2);
         if (b.bad) return -1;
         if (type == 0) {                                  /* stored: to a byte, then its length and the bytes */
-            b.buf = 0; b.n = 0;
+            b.pos -= (size_t)(b.n / 8); b.buf = 0; b.n = 0;   /* (the bytes read ahead given back; the rest of this one dropped) */
             if (b.pos + 4 > b.len) return -1;
             unsigned n = (unsigned)b.in[b.pos] | (unsigned)b.in[b.pos + 1] << 8, nn = (unsigned)b.in[b.pos + 2] | (unsigned)b.in[b.pos + 3] << 8;
             b.pos += 4;
