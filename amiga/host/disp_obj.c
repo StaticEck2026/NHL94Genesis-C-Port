@@ -416,11 +416,11 @@ static void a_run(int cy, int cx0, int cx1, int w0, int w1)
 }
 
 /* all of it: as a_cell does, a cell row at a time made in Fast RAM and copied into the images in longs */
-static void a_layer(void)
+static void a_layer_rows(int cy0, int cy1)              /* (cell rows cy0 to cy1 - 1) */
 {
     chip_wait();
     static uint8_t st[3][6][SWMAX];                       /* (a line's plane rows: the image, the high mask, the low mask) */
-    for (int cy = 0; cy < SH / 8; cy++) {
+    for (int cy = cy0; cy < cy1; cy++) {
         int w0, w1;
         window_span(cy * 8, &w0, &w1);
         uint16_t ent[SWMAX];
@@ -963,6 +963,44 @@ static void rink_visible(int px0, int py0, int (*more)(void))
  * the next picture while the pass has time. A pass whose picture would wait on many of them is not
  * drawn: they are made over the passes that follow, the last picture staying up (as a pass not drawn
  * for time does, D-18), and every picture drawn is whole */
+/* a rebuild made ahead, a cell row at a time, in passes not drawn (verify.c, SKIP): the rink's rows,
+ * then plane A's, into the rink bitmap and the plane A images (not the buffers: the picture up stays
+ * whole); the pass that draws then has the rest (the changes since, the blitter's copies). Good while
+ * the layout (disp.layout_gen) and the width are what they were when it began */
+static struct { int on, rink_row, a_row, width; uint32_t gen; } rbp;
+static void rbp_start(void)
+{
+    rbp.on = 1; rbp.rink_row = rbp.a_row = 0; rbp.width = disp.width; rbp.gen = disp.layout_gen;
+    rink_take();                                          /* (the marks so far: every row is made from what is there now) */
+    memset(rk_stale, 0, sizeof rk_stale);
+    memset(disp.tile_dirty_b, 0, sizeof disp.tile_dirty_b);
+    disp.any_tile_dirty_b = 0;
+    memset(a_row_lo, 0, sizeof a_row_lo);
+    memset(a_row_hi, 0, sizeof a_row_hi);
+    memset(a_lo, 0, sizeof a_lo);
+    memset(a_hi, 0, sizeof a_hi);
+    a_y0[0] = a_y0[1] = SH;
+    a_y1[0] = a_y1[1] = 0;
+}
+static int rbp_good(void) { return rbp.on && rbp.gen == disp.layout_gen && rbp.width == disp.width; }
+static int rbp_steps(int (*more)(void))                   /* (1: all its rows made) */
+{
+    if (rbp.rink_row < 32) {                              /* (changes since the last look: to rows made already, as changes after; the others are made from what is there) */
+        rink_take();
+        for (int cy = rbp.rink_row; cy < 32; cy++) rk_stale[cy] = 0;
+    }
+    while (rbp.rink_row < 32) {
+        rink_run(rbp.rink_row++, 0, 63, 0);
+        if (more && !more()) return 0;
+    }
+    while (rbp.a_row < SH / 8) {
+        a_layer_rows(rbp.a_row, rbp.a_row + 1);
+        rbp.a_row++;
+        if (more && !more()) return 0;
+    }
+    return 1;
+}
+
 static int rink_layout_waits(void)
 {
     const uint32_t win_regs = (1u << 17) | (1u << 18);
@@ -970,9 +1008,9 @@ static int rink_layout_waits(void)
 }
 int obj_pending(void)
 {
-    if (rink_layout_waits()) return 0;                    /* (a rebuild comes: all of it then) */
     WPX = disp.width;
     SW = WPX / 8;
+    if (rink_layout_waits()) return rbp_good() && rbp.rink_row == 32 && rbp.a_row == SH / 8 ? 0 : 1 << 20;   /* (a rebuild: made ahead first) */
     rink_take();
     uint64_t vis = rink_vis(scene_px0());
     int n = 0;
@@ -996,10 +1034,14 @@ int obj_pending(void)
 }
 void obj_background(int (*more)(void))
 {
-    if (rink_layout_waits()) return;
     WPX = disp.width;
     SW = WPX / 8;
     waited = 0;
+    if (rink_layout_waits()) {                            /* (a rebuild to come: its rows made ahead) */
+        if (!rbp_good()) rbp_start();
+        rbp_steps(more);
+        return;
+    }
     rink_take();
     rink_visible(scene_px0(), disp.vs[1] & 255, more);
     /* then plane A's changed cells (the game's writes, the window's move), while there is time: a cell
@@ -1036,18 +1078,17 @@ void obj_update(void)
     if (rebuild) {
         chip_wait();                                      /* (the last pass's blits read the rink) */
         uint32_t r0 = obj_clock ? obj_clock() : 0;
-        for (int cy = 0; cy < 32; cy++) rink_run(cy, 0, 63, 0);
-        memset(rk_stale, 0, sizeof rk_stale);
-        memset(d->tile_dirty_b, 0, sizeof d->tile_dirty_b);
-        d->any_tile_dirty_b = 0;
+        int ahead = rbp_good();                           /* (made ahead, in part or whole: the rest now) */
+        if (!ahead) rbp_start();
+        rbp_steps(0);
+        rbp.on = 0;
+        rink_take();                                      /* (the rink's changes since its rows were made) */
+        rink_visible(scene_px0(), d->vs[1] & 255, 0);
         uint32_t r1 = obj_clock ? obj_clock() : 0;
-        memset(a_row_lo, 0, sizeof a_row_lo);
-        memset(a_row_hi, 0, sizeof a_row_hi);
-        memset(a_lo, 0, sizeof a_lo);
-        memset(a_hi, 0, sizeof a_hi);
-        a_y0[0] = a_y0[1] = SH;
-        a_y1[0] = a_y1[1] = 0;
-        a_layer();
+        if (ahead) {                                      /* (plane A's changes since its rows were made, the tiles' among them) */
+            int tl = d->any_tile_dirty && a_tiles_changed();
+            a_changes(tl, 1, 0);                          /* (every cell: the window may have moved since) */
+        }
         a_ver++;
         napend[0] = napend[1] = 0;
         memset(spr_key, 0, sizeof spr_key);

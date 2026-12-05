@@ -46,6 +46,7 @@ struct disp {
     uint8_t cell_dirty[3][DISP_PLANE_CELLS / 8];          /* a cell of A, B or the window was written */
     uint8_t any_tile_dirty, any_cell_dirty, layout_dirty; /* layout_dirty: a register that places or sizes the picture */
     uint32_t layout_regs;                                 /* which registers set layout_dirty (a bit each, cleared with it) */
+    uint32_t layout_gen;                                  /* counts the layout changes other than the window's place (a rebuild made ahead stays good while it does not change) */
     uint8_t plane_dirty[3];                               /* a cell of A, B or the window was written */
     uint8_t scroll_dirty;                                 /* a scroll entry in use was written */
     uint8_t sprites_dirty;                                /* a byte of the sprite table was written */

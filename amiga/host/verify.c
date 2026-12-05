@@ -195,12 +195,12 @@ void plat_frame_done(long frame)
         /* a pass whose picture would wait on many of the rink's cells (the game writing much of the rink
          * again, a window's move) is not drawn: the cells are made while the pass has time, over the
          * passes that follow if need be, the last picture staying up (disp_obj.c obj_pending) */
-        if (drawn && K->skip && objmode && obj_pending() > OBJ_HEAVY) { drawn = 0; R->deferred++; }
+        if (drawn && K->skip && objmode && undrawn_run < 60 && obj_pending() > OBJ_HEAVY) { drawn = 0; R->deferred++; }
         static uint32_t draw_waits;                       /* (the blitter waits inside the drawing, against those of the check after it) */
         uint32_t w0 = blit_wait_time;
         if (!drawn) {                                     /* (a pass not drawn: its time left goes to the next picture's work, the rink's cells and plane A's) */
             R->skipped++;
-            if (K->skip && objmode && was_obj && clock_now() < next_due) { bg_due = next_due; obj_background(bg_more); }
+            if (K->skip && objmode && clock_now() < next_due) { bg_due = next_due; obj_background(bg_more); }
         }
         else if (objmode) { obj_update(); was_obj = 1; draw_waits += blit_wait_time - w0; draw_wait_total = draw_waits; }
         else {
