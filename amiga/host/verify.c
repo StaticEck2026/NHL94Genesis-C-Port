@@ -62,7 +62,7 @@ static const struct test { const char *name; long frames; const char *script; } 
 /* what survives the game's power on: kept in exec memory, its address in .keep */
 struct result { long frames, bad, first_bad, max_us, max_frame, first_us, over90, over100, aborted, noref; unsigned long long sum_us; uint32_t dmas, commands;
                 long draw_max, draw_max_frame, late, late_shown; unsigned long long draw_sum;
-                long skipped, slip; };   /* (SKIP: passes not drawn, and vblanks the game's time fell behind by) */   /* (SHOW: the drawing's time, passes shown late) */
+                long skipped, slip, deferred; };   /* (SKIP: passes not drawn, and vblanks the game's time fell behind by) */   /* (SHOW: the drawing's time, passes shown late) */
 struct keep {
     void *sys, *dos, *timer;
     const uint8_t *rom;
@@ -132,6 +132,9 @@ static uint32_t draw_wait_total;
 static ULONG due_first, ideal_ticks;                    /* (SKIP: the clock at the first pass, and the vblanks the passes are due: one each, or as many as their own logic took) */                       /* (D-2: the passes counted by CIA-B timer A at the Genesis rate, not by the beam) */
 static uint32_t obj_lines(void) { return (uint32_t)screen_lines(); }   /* (disp_obj.c's clock: raster lines) */
 static inline ULONG clock_now(void) { return paced ? pace_count : vb_count; }
+#define OBJ_HEAVY 96                                      /* (the rink's cells on the screen a picture may wait on: about one cell row and a half) */
+static ULONG bg_due;
+static int bg_more(void) { return clock_now() < bg_due; }   /* (the pass has time left: the next one not due yet) */
 static uint16_t *times;
 static UBYTE *obj_chip, *win_planes, *snd_chip;
 static int sound_on;                             /* (SHOW: sound.c plays the game's sound on Paula) */             /* (SHOW: the scrolled scene's bitmaps in Chip RAM; the window for the planes' hash) */
@@ -175,6 +178,10 @@ void plat_frame_done(long frame)
             if (clock_now() >= next_due) drawn = 0;
         }
         int objmode = obj_chip && obj_scene();
+        /* a pass whose picture would wait on many of the rink's cells (the game writing much of the rink
+         * again, a window's move) is not drawn: the cells are made while the pass has time, over the
+         * passes that follow if need be, the last picture staying up (disp_obj.c obj_pending) */
+        if (drawn && K->skip && objmode && obj_pending() > OBJ_HEAVY) { bg_due = next_due; obj_background(bg_more); drawn = 0; R->deferred++; }
         static uint32_t draw_waits;                       /* (the blitter waits inside the drawing, against those of the check after it) */
         uint32_t w0 = blit_wait_time;
         if (!drawn) { R->skipped++; }
@@ -464,9 +471,9 @@ static void run_one(void)
             free(times);
             times = NULL;
         }
-        logf_("%s: SHOW: drawing mean %ld us, max %ld us at frame %ld; %ld passes shown late (%ld with a picture); %ld not drawn (SKIP), the game %ld vblanks behind; %lu line bytes composed, %lu whole screens; scrolled scene %lu passes, %lu rebuilds, %lu CPU lines\n",
+        logf_("%s: SHOW: drawing mean %ld us, max %ld us at frame %ld; %ld passes shown late (%ld with a picture); %ld not drawn (SKIP; %ld of them for the rink's cells), the game %ld vblanks behind; %lu line bytes composed, %lu whole screens; scrolled scene %lu passes, %lu rebuilds, %lu CPU lines\n",
               t->name, (long)(R->draw_sum / (unsigned long long)(R->frames > 1 ? R->frames - 1 : 1)), R->draw_max, R->draw_max_frame,
-              R->late, R->late_shown, R->skipped, R->slip, (unsigned long)draw.cells_drawn, (unsigned long)draw.full_updates,
+              R->late, R->late_shown, R->skipped, R->deferred, R->slip, (unsigned long)draw.cells_drawn, (unsigned long)draw.full_updates,
               (unsigned long)obj.updates, (unsigned long)obj.rebuilds, (unsigned long)obj.cpu_lines);
         if (obj.updates) logf_("%s: SHOW: the scrolled scene waited %lu raster lines in all for the last pass's blits at the start of its updates (%lu a pass)\n",
                                t->name, (unsigned long)obj.wait_start, (unsigned long)(obj.wait_start / obj.updates));

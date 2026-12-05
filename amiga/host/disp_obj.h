@@ -35,3 +35,5 @@ void obj_update(void);                                    /* at the game's wait,
 int obj_pixel(int x, int y);                              /* the shown buffer's colour number at screen pixel x, y */
 void obj_window(uint8_t *const planes[6]);                /* the shown window as six 40-byte-a-line planes (the planes' hash) */
 void obj_leave(void);                                     /* the picture went back to disp_draw.c: rebuild on the way in */
+int obj_pending(void);                                    /* the rink's cells waiting on the screen (SKIP: a pass with many is not drawn) */
+void obj_background(int (*more)(void));                   /* ... and they are made while more() says the pass has time */

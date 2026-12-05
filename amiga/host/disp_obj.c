@@ -341,14 +341,6 @@ static void op_cookie_w(uint8_t *buf, const uint8_t *img, const uint8_t *mask, i
 static inline int tile_dirty_used(unsigned t) { t &= 0x7FF; return disp.tile_dirty[t >> 3] >> (t & 7) & 1; }
 
 /* a tile whose pixels changed and that some cell names */
-static int b_tiles_changed(void)                          /* a changed tile that plane B (the rink) uses */
-{
-    for (int i = 0; i < DISP_TILES / 8; i++) {
-        unsigned m = disp.tile_dirty[i];
-        for (int j = 0; m; j++, m >>= 1) if ((m & 1) && disp.uses_b[i * 8 + j]) return 1;
-    }
-    return 0;
-}
 static int a_tiles_changed(void)                          /* a changed tile that plane A or the window uses */
 {
     for (int i = 0; i < DISP_TILES / 8; i++) {
@@ -877,19 +869,53 @@ static int scene_px0(void)
  * changes are off it: the plane's 512 pixels against the screen's 256, the rows the game writes ahead
  * of the scroll, the crowd's frames */
 static uint64_t rk_stale[32];                             /* (a cell row each, a bit a column) */
-static void rink_visible(int px0, int py0)
+static inline int tile_b_dirty(unsigned e) { e &= 0x7FF; return disp.tile_dirty_b[e >> 3] >> (e & 7) & 1; }
+
+/* the game's changes to the rink since it last looked (its cells written; the tiles it shows changed)
+ * into rk_stale; the display's marks for them cleared (the rink's own: plane B's cells, tile_dirty_b) */
+static void rink_take(void)
 {
-    uint64_t vis = 0;
+    struct disp *d = &disp;
+    if (d->any_tile_dirty_b) {
+        int used = 0;
+        for (int i = 0; i < DISP_TILES / 8 && !used; i++)
+            for (unsigned m = d->tile_dirty_b[i], j = 0; m; j++, m >>= 1)
+                if ((m & 1) && d->uses_b[i * 8 + j]) { used = 1; break; }
+        if (used)                                         /* (a tile the rink shows changed: every cell looked at) */
+            for (int i = 0; i < 64 * 32; i++) if (tile_b_dirty(d->cell[1][i])) rk_stale[i >> 6] |= 1ull << (i & 63);
+        memset(d->tile_dirty_b, 0, sizeof d->tile_dirty_b);
+        d->any_tile_dirty_b = 0;
+    }
+    if (d->plane_dirty[1]) {
+        for (int cy = 0; cy < 32; cy++) {
+            const uint8_t *cd = &d->cell_dirty[1][cy * 8];
+            uint32_t lo = (uint32_t)cd[0] | (uint32_t)cd[1] << 8 | (uint32_t)cd[2] << 16 | (uint32_t)cd[3] << 24;
+            uint32_t hi = (uint32_t)cd[4] | (uint32_t)cd[5] << 8 | (uint32_t)cd[6] << 16 | (uint32_t)cd[7] << 24;
+            if (lo | hi) rk_stale[cy] |= (uint64_t)hi << 32 | lo;
+        }
+        memset(d->cell_dirty[1], 0, sizeof d->cell_dirty[1]);
+        d->plane_dirty[1] = 0;
+    }
+}
+
+static uint64_t rink_vis(int px0)                         /* the plane's columns on the screen, with the margin */
+{
+    uint64_t vis;
     int c0 = (px0 - 24) >> 3, c1 = (px0 + WPX + 24) >> 3;
     if (c0 < 0) c0 = 0;
     if (c1 > OBJ_RW - 1) c1 = OBJ_RW - 1;
     if (c1 >= 64) { vis = col_mask(0, c1 - 64); if (c0 < 64) vis |= col_mask(c0, 63); else vis = col_mask(c0 - 64, c1 - 64); }
     else vis = col_mask(c0, c1);
+    return vis;
+}
+
+/* the waiting cells on the screen made, in runs; more (if given): asked after each run whether to go on */
+static void rink_visible(int px0, int py0, int (*more)(void))
+{
+    uint64_t vis = rink_vis(px0);
     for (int j = 0, r0 = (py0 >> 3) - 1; j < SH / 8 + 3; j++) {
         int cy = (r0 + j) & 31;
         uint64_t m = rk_stale[cy] & vis;
-        if (!m) continue;
-        rk_stale[cy] &= ~m;
         uint32_t lo = (uint32_t)m, hi = (uint32_t)(m >> 32);
         for (int cx = 0; cx < 64;) {                      /* (the runs of set bits) */
             uint32_t w = cx < 32 ? lo >> cx : hi >> (cx - 32);
@@ -899,13 +925,45 @@ static void rink_visible(int px0, int py0)
             while (e < 64 && (e < 32 ? lo >> e & 1 : hi >> (e - 32) & 1)) e++;
             int y = cy * 8, x0 = cx * 8, x1 = e * 8;
             rink_run(cy, cx, e - 1, 1);
+            rk_stale[cy] &= ~col_mask(cx, e - 1);
             for (int b = 0; b < 2; b++) {                 /* (the run's restore: one rectangle, and its copy at 512 for the first 320 pixels) */
                 add(chg[b], &nchg[b], &full[b], x0, y, x1 - x0, 8);
                 if (x0 < 320) add(chg[b], &nchg[b], &full[b], x0 + 512, y, (x1 < 320 ? x1 : 320) - x0, 8);
             }
             cx = e;
+            if (more && !more()) return;
         }
     }
+}
+
+/* passes not drawn (verify.c, SKIP): the rink's cells waiting on the screen, counted, and made ahead of
+ * the next picture while the pass has time. A pass whose picture would wait on many of them is not
+ * drawn: they are made over the passes that follow, the last picture staying up (as a pass not drawn
+ * for time does, D-18), and every picture drawn is whole */
+static int rink_layout_waits(void)
+{
+    const uint32_t win_regs = (1u << 17) | (1u << 18);
+    return !active || (disp.layout_dirty && (disp.layout_regs & ~win_regs));
+}
+int obj_pending(void)
+{
+    if (rink_layout_waits()) return 0;                    /* (a rebuild comes: all of it then) */
+    WPX = disp.width;
+    SW = WPX / 8;
+    rink_take();
+    uint64_t vis = rink_vis(scene_px0());
+    int n = 0;
+    for (int j = 0, r0 = ((disp.vs[1] & 255) >> 3) - 1; j < SH / 8 + 3; j++) {
+        uint64_t m = rk_stale[(r0 + j) & 31] & vis;
+        n += __builtin_popcount((uint32_t)m) + __builtin_popcount((uint32_t)(m >> 32));
+    }
+    return n;
+}
+void obj_background(int (*more)(void))
+{
+    if (rink_layout_waits()) return;
+    waited = 0;
+    rink_visible(scene_px0(), disp.vs[1] & 255, more);
 }
 
 static uint32_t ph_last;
@@ -932,6 +990,8 @@ void obj_update(void)
         uint32_t r0 = obj_clock ? obj_clock() : 0;
         for (int cy = 0; cy < 32; cy++) rink_run(cy, 0, 63, 0);
         memset(rk_stale, 0, sizeof rk_stale);
+        memset(d->tile_dirty_b, 0, sizeof d->tile_dirty_b);
+        d->any_tile_dirty_b = 0;
         uint32_t r1 = obj_clock ? obj_clock() : 0;
         memset(a_row_lo, 0, sizeof a_row_lo);
         memset(a_row_hi, 0, sizeof a_row_hi);
@@ -960,19 +1020,8 @@ void obj_update(void)
     } else {
         uint32_t t1 = obj_clock ? obj_clock() : 0;
         /* the rink's cells that changed: marked, and made when they are on the screen (below) */
-        int tiles_b = tiles && b_tiles_changed();         /* (a tile the rink uses changed: every cell looked at) */
-        if (tiles_b)
-            for (int i = 0; i < 64 * 32; i++) {
-                if ((d->cell_dirty[1][i >> 3] >> (i & 7) & 1) || tile_dirty_used(d->cell[1][i])) rk_stale[i >> 6] |= 1ull << (i & 63);
-            }
-        else if (d->plane_dirty[1])
-            for (int cy = 0; cy < 32; cy++) {
-                const uint8_t *cd = &d->cell_dirty[1][cy * 8];
-                uint32_t lo = (uint32_t)cd[0] | (uint32_t)cd[1] << 8 | (uint32_t)cd[2] << 16 | (uint32_t)cd[3] << 24;
-                uint32_t hi = (uint32_t)cd[4] | (uint32_t)cd[5] << 8 | (uint32_t)cd[6] << 16 | (uint32_t)cd[7] << 24;
-                if (lo | hi) rk_stale[cy] |= (uint64_t)hi << 32 | lo;
-            }
-        rink_visible(scene_px0(), d->vs[1] & 255);
+        rink_take();
+        rink_visible(scene_px0(), d->vs[1] & 255, 0);
         uint32_t t2 = obj_clock ? obj_clock() : 0;
         int tiles_a = tiles && a_tiles_changed();         /* (a tile plane A or the window uses changed: every cell of A looked at) */
         if (a_redo) { a_changes(tiles_a, 1); obj.a_redos++; }   /* (the cells whose entry is another now: as any change of plane A) */

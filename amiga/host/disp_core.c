@@ -85,7 +85,7 @@ static void refresh_tile(unsigned t)
         uint32_t v = (c2p[p[0]] | c2p[p[1]] >> 2) | ((c2p[p[2]] | c2p[p[3]] >> 2) >> 4);
         if (row[r] != v) { row[r] = v; changed = 1; }
     }
-    if (changed) { disp.tile_dirty[t >> 3] |= (uint8_t)(1 << (t & 7)); disp.any_tile_dirty = 1; }
+    if (changed) { disp.tile_dirty[t >> 3] |= (uint8_t)(1 << (t & 7)); disp.tile_dirty_b[t >> 3] |= (uint8_t)(1 << (t & 7)); disp.any_tile_dirty_b = 1; disp.any_tile_dirty = 1; }
     tstale[t >> 3] &= (uint8_t)~(1 << (t & 7));
 }
 static inline void unstale(unsigned t) { if (disp_any_stale && (tstale[t >> 3] >> (t & 7) & 1)) refresh_tile(t); }
@@ -176,7 +176,7 @@ static void put(uint16_t a, uint8_t b)
     if (now == *row) return;                              /* the same byte again changes nothing else */
     *row = now;
     vraw[a] = b;
-    d->tile_dirty[a >> 8] |= (uint8_t)(1 << ((a >> 5) & 7));
+    d->tile_dirty[a >> 8] |= (uint8_t)(1 << ((a >> 5) & 7)); d->tile_dirty_b[a >> 8] |= (uint8_t)(1 << ((a >> 5) & 7)); d->any_tile_dirty_b = 1;
     d->any_tile_dirty = 1;
     if (off < d->sprites_size) { d->spr[off] = b; d->sprites_dirty = 1; }
     uint32_t hoff = (uint16_t)(a - d->hscroll);           /* the horizontal scroll table */
@@ -215,7 +215,7 @@ static inline void tile_word(uint16_t a, uint16_t w)
     *row = now;
     vraw[a] = (uint8_t)(w >> 8);
     vraw[(uint16_t)(a + 1)] = (uint8_t)w;
-    disp.tile_dirty[a >> 8] |= (uint8_t)(1 << ((a >> 5) & 7));
+    disp.tile_dirty[a >> 8] |= (uint8_t)(1 << ((a >> 5) & 7)); disp.tile_dirty_b[a >> 8] |= (uint8_t)(1 << ((a >> 5) & 7)); disp.any_tile_dirty_b = 1;
     disp.any_tile_dirty = 1;
     disp.tile_bytes_written += 2;
 }
@@ -255,7 +255,7 @@ static void cell_word(uint16_t a, uint16_t w)
     *row = now;
     vraw[a] = (uint8_t)(w >> 8);
     vraw[(uint16_t)(a + 1)] = (uint8_t)w;
-    d->tile_dirty[a >> 8] |= (uint8_t)(1 << ((a >> 5) & 7));
+    d->tile_dirty[a >> 8] |= (uint8_t)(1 << ((a >> 5) & 7)); d->tile_dirty_b[a >> 8] |= (uint8_t)(1 << ((a >> 5) & 7)); d->any_tile_dirty_b = 1;
     d->any_tile_dirty = 1;
     int table = 0;
     for (int k = 0; k < 3; k++) {
@@ -374,7 +374,7 @@ void disp_vram_block(uint16_t a, const uint8_t *src, uint32_t words)
             uint32_t *row = disp.tile[a >> 5];
             if (memcmp(row, pl, 32)) {
                 memcpy(row, pl, 32);
-                disp.tile_dirty[a >> 8] |= (uint8_t)(1 << ((a >> 5) & 7));
+                disp.tile_dirty[a >> 8] |= (uint8_t)(1 << ((a >> 5) & 7)); disp.tile_dirty_b[a >> 8] |= (uint8_t)(1 << ((a >> 5) & 7)); disp.any_tile_dirty_b = 1;
                 disp.any_tile_dirty = 1;
                 disp.tile_bytes_written += 32;
             }
