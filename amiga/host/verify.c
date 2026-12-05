@@ -350,9 +350,15 @@ void plat_frame_done(long frame)
             else if (undrawn_run < 16) {
                 int kind = obj_chip && obj_scene();
                 ULONG est = 0, top = 0;                   /* (the second worst: one picture out of the way, a window's move, does not hold the next eight back) */
-                for (int i = 0; i < 8; i++) {
-                    ULONG v = draw_hist[kind][i];
-                    if (v > top) { est = top; top = v; } else if (v > est) est = v;
+#ifndef EST_RANK
+#define EST_RANK 2
+#endif
+                {                                         /* (the EST_RANK-th worst of the eight) */
+                    ULONG v8[8];
+                    for (int i = 0; i < 8; i++) v8[i] = draw_hist[kind][i];
+                    for (int a = 0; a < EST_RANK; a++)
+                        for (int b = a + 1; b < 8; b++) if (v8[b] > v8[a]) { ULONG x = v8[a]; v8[a] = v8[b]; v8[b] = x; }
+                    est = v8[EST_RANK - 1]; (void)top;
                 }
                 if (clock_now() + (est + T - 1) / T > next_due + 1) drawn = 0;
             }
@@ -392,7 +398,12 @@ void plat_frame_done(long frame)
         us = (long)((t1 - t_lines) * (ULONG)line_ns() / 1000);
         draw_us = (long)((t2 - t1) * (ULONG)line_ns() / 1000);
         int forced = drawn && K->skip && undrawn_run >= 16;
+#ifdef EST_SKIP_FORCED
+        if (drawn && !forced) { int kind = objmode; draw_hist[kind][draw_hpos[kind]++ & 7] = t2 - t1; }   /* (a picture drawn after 16 not drawn: their work, not a pass's: not a guess for the next) */
+        if (drawn) undrawn_run = 0;
+#else
         if (drawn) { int kind = objmode; draw_hist[kind][draw_hpos[kind]++ & 7] = t2 - t1; undrawn_run = 0; }
+#endif
         else undrawn_run++;
         if (times && frame <= frames_wanted) {
             ULONG l = t1 - t_lines, dl = t2 - t1;
