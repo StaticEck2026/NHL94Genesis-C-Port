@@ -32,6 +32,7 @@
 #include "disp_draw.h"
 #include "disp_obj.h"
 #include "blit.h"
+#include "pack.h"
 #include "screen.h"
 #include "input.h"
 #include "pace.h"
@@ -569,6 +570,36 @@ static uint32_t crc32(const uint8_t *b, ULONG n)
     return c ^ 0xFFFFFFFFu;
 }
 
+/* the asset pack (pack.h), made by NHL94VFY INSTALL from the user's dump: one file, or two halves on
+ * the floppies NHL94PAKA: and NHL94PAKB:. Into rom (ROM_SIZE): 1 if found and good */
+static int load_pack(uint8_t *rom)
+{
+    static const char *const single[] = { "NHL94PAK:nhl94.pak", "PROGDIR:nhl94.pak", "RAM:nhl94.pak" };
+    size_t cap = pack_bound();
+    uint8_t *buf = malloc(cap + 1);
+    if (!buf) return 0;
+    void *me = (void *)CALL(SysBase, LVO_FindTask, REG(A1, 0));
+    void **winptr = (void **)((UBYTE *)me + 184);
+    void *saved = *winptr;
+    *winptr = (void *)-1;                                 /* (no "insert volume" requester while looking) */
+    LONG n = -1;
+    for (unsigned i = 0; n < 0 && i < 3; i++) n = libc_read_into(single[i], buf, (ULONG)cap + 1);
+    LONG a = n < 0 ? libc_read_into("NHL94PAKA:nhl94.pak.1", buf, (ULONG)cap + 1) : -1;
+    *winptr = saved;
+    if (n < 0 && a > 0) {                                 /* (the halves: the second disk asked for) */
+        LONG b = libc_read_into("NHL94PAKB:nhl94.pak.2", buf + a, (ULONG)(cap + 1 - (size_t)a));
+        n = b > 0 ? a + b : -1;
+    }
+    if (n < 0) { free(buf); return 0; }
+    uint32_t crc = 0;
+    const char *err = pack_load(buf, (size_t)n, rom, &crc);
+    free(buf);
+    if (!err && crc != ROM_CRC32) err = "made from another cartridge than the US/Europe one";
+    if (err) { logf_("asset pack: %s\n", err); return 0; }
+    logs("asset pack: loaded (made from the US/Europe cartridge, CRC32 9438F5DD)\n");
+    return 1;
+}
+
 static const uint8_t *load_rom(const char *given)
 {
     void *me = (void *)CALL(SysBase, LVO_FindTask, REG(A1, 0));
@@ -577,6 +608,7 @@ static const uint8_t *load_rom(const char *given)
     static const char *const single[] = { "NHL94ROM:nhl94.bin", "PROGDIR:nhl94.bin", "RAM:nhl94.bin" };
     uint8_t *rom = malloc(ROM_SIZE + 1);                  /* (one buffer: the halves are read straight into it) */
     if (!rom) { logs("ROM: not enough memory for 1 MB\n"); return NULL; }
+    if (!given && load_pack(rom)) return rom;             /* (the asset pack first: the dump is not needed then) */
     LONG n = given ? libc_read_into(given, rom, ROM_SIZE + 1) : -1;
     *winptr = (void *)-1;
     for (unsigned i = 0; n < 0 && i < 3; i++) n = libc_read_into(single[i], rom, ROM_SIZE + 1);
@@ -696,18 +728,25 @@ LONG amiga_main(const char *args, LONG arglen)
         if (install) {                                    /* the cartridge checked, then where the game looks for it */
             rc = 10;
             if (!K->rom) logs("INSTALL: nothing written\n");
-            else if (install_to[0]) {
-                char to[160];
-                size_t l = strlen(install_to);
-                libc_format(to, sizeof to, "%s%snhl94.bin", install_to, l && (install_to[l - 1] == ':' || install_to[l - 1] == '/') ? "" : "/");
-                if (libc_save(to, K->rom, ROM_SIZE)) { logf_("INSTALL: written to %s (assign NHL94ROM: to it, or keep it beside NHL94VFY)\n", to); rc = 0; }
-                else logf_("INSTALL: could not write %s\n", to);
-            } else {
-                logs("INSTALL: two floppies formatted with the names NHL94ROMA and NHL94ROMB (FORMAT DRIVE DF0: NAME NHL94ROMA), insert each when asked\n");
-                if (libc_save("NHL94ROMA:nhl94.rom.1", K->rom, ROM_SIZE / 2) && libc_save("NHL94ROMB:nhl94.rom.2", K->rom + ROM_SIZE / 2, ROM_SIZE / 2)) {
-                    logs("INSTALL: both halves written\n");
-                    rc = 0;
-                } else logs("INSTALL: a half could not be written\n");
+            else {                                        /* the asset pack made of it, written where the game looks for it */
+                uint8_t *pk = malloc(pack_bound());
+                size_t pn = pk ? pack_make(K->rom, pk) : 0;
+                if (!pk) logs("INSTALL: not enough memory for the asset pack\n");
+                else if (install_to[0]) {
+                    char to[160];
+                    size_t l = strlen(install_to);
+                    libc_format(to, sizeof to, "%s%snhl94.pak", install_to, l && (install_to[l - 1] == ':' || install_to[l - 1] == '/') ? "" : "/");
+                    if (libc_save(to, pk, (ULONG)pn)) { logf_("INSTALL: the asset pack written to %s (assign NHL94PAK: to it, or keep it beside NHL94VFY); your dump is not needed to play\n", to); rc = 0; }
+                    else logf_("INSTALL: could not write %s\n", to);
+                } else {
+                    logs("INSTALL: two floppies formatted with the names NHL94PAKA and NHL94PAKB (FORMAT DRIVE DF0: NAME NHL94PAKA), insert each when asked\n");
+                    ULONG half = (ULONG)pn / 2;
+                    if (libc_save("NHL94PAKA:nhl94.pak.1", pk, half) && libc_save("NHL94PAKB:nhl94.pak.2", pk + half, (ULONG)pn - half)) {
+                        logs("INSTALL: both halves of the asset pack written; your dump is not needed to play\n");
+                        rc = 0;
+                    } else logs("INSTALL: a half could not be written\n");
+                }
+                free(pk);
             }
             free((void *)K->rom);
             K->rom = NULL;

@@ -7,6 +7,8 @@
 #                                                            A-DISPLAY-PLANES, run as NHL94VFY <script> SHOW)
 #   build/amiga/private/nhl94-rom-a.adf, nhl94-rom-b.adf     the ROM in two halves, volumes NHL94ROMA and
 #                                                            NHL94ROMB, for an A1200 with only floppies
+#   build/amiga/private/nhl94-pak-a.adf, nhl94-pak-b.adf     the asset pack (amiga/host/pack.h) in two halves,
+#                                                            volumes NHL94PAKA and NHL94PAKB: loaded in the ROM's place
 # Usage: mkverify.sh ROM BUILD_DIR VERSION  (run from amiga/, by make -C amiga verify-disks ROM=...)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -26,4 +28,10 @@ tail -c +524289 "$ROM" > "$tmp/nhl94.rom.2"
 rm -f "$P/nhl94-rom-a.adf" "$P/nhl94-rom-b.adf"
 xdftool "$P/nhl94-rom-a.adf" create + format NHL94ROMA ffs + write "$tmp/nhl94.rom.1" nhl94.rom.1
 xdftool "$P/nhl94-rom-b.adf" create + format NHL94ROMB ffs + write "$tmp/nhl94.rom.2" nhl94.rom.2
+# the asset pack (amiga/host/pack.h) in two halves, volumes NHL94PAKA and NHL94PAKB: the game loads it in the dump's place
+cc -std=gnu11 -O2 -Wall -Wextra -Werror -Ihost -o ../build/amiga-tools/mkpack tools/mkpack.c host/pack.c
+../build/amiga-tools/mkpack "$ROM" "$tmp/nhl94.pak" "$tmp/nhl94.pak.1" "$tmp/nhl94.pak.2"
+rm -f "$P/nhl94-pak-a.adf" "$P/nhl94-pak-b.adf"
+xdftool "$P/nhl94-pak-a.adf" create + format NHL94PAKA ffs + write "$tmp/nhl94.pak.1" nhl94.pak.1
+xdftool "$P/nhl94-pak-b.adf" create + format NHL94PAKB ffs + write "$tmp/nhl94.pak.2" nhl94.pak.2
 sha256sum "$P"/*.adf

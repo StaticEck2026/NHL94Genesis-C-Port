@@ -1,9 +1,14 @@
 NHL94AGA - native Amiga 1200 AGA port of NHL '94 (see Credits.txt)
 
 Needs: Kickstart 3.0 or newer, a 68020 or better, the AGA chipset (Amiga 1200, 4000, CD32
-hardware). The port targets an A1200 with Fast RAM, and your own 1 MB NHL '94 cartridge dump
-(NHL94ROM:nhl94.bin, RAM:nhl94.bin, beside the program, or on two floppies NHL94ROMA: and
-NHL94ROMB:). Nothing from the cartridge is on this disk.
+hardware). The port targets an A1200 with Fast RAM, and the game's assets made from your own
+1 MB NHL '94 cartridge dump. Nothing from the cartridge is on this disk.
+
+Once, from a Shell: NHL94VFY INSTALL <your dump> TO <directory> writes the asset pack nhl94.pak
+there (assign NHL94PAK: to it, or keep it beside NHL94VFY); without TO it goes on two floppies
+formatted as NHL94PAKA and NHL94PAKB. The game then loads the pack, not the dump. A dump is still
+read if there is no pack (NHL94ROM:nhl94.bin, RAM:nhl94.bin, beside the program, or the floppies
+NHL94ROMA: and NHL94ROMB:). Keep the pack to yourself, as the dump.
 
 Boot this disk and it runs the game (NHL94VFY PLAY). Keyboard: cursor keys, Z = A, X = B,
 C/Space/Return = C, P = Start, Esc quits. Joystick in port 2: fire 1 = B, fire 2 = A. CD32
