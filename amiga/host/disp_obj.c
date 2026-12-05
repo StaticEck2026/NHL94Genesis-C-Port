@@ -945,7 +945,7 @@ static void rink_visible(int px0, int py0, int (*more)(void))
             if (!w) { cx = cx < 32 ? 32 : 64; continue; }
             cx += __builtin_ctz(w);
             int e = cx;
-            while (e < 64 && (e < 32 ? lo >> e & 1 : hi >> (e - 32) & 1)) e++;
+            while (e < 64 && e < cx + 16 && (e < 32 ? lo >> e & 1 : hi >> (e - 32) & 1)) e++;   /* (16 cells at most: each piece short) */
             int y = cy * 8, x0 = cx * 8, x1 = e * 8;
             rink_run(cy, cx, e - 1, 1);
             rk_stale[cy] &= ~col_mask(cx, e - 1);
@@ -967,10 +967,10 @@ static void rink_visible(int px0, int py0, int (*more)(void))
  * then plane A's, into the rink bitmap and the plane A images (not the buffers: the picture up stays
  * whole); the pass that draws then has the rest (the changes since, the blitter's copies). Good while
  * the layout (disp.layout_gen) and the width are what they were when it began */
-static struct { int on, rink_row, a_row, width; uint32_t gen; } rbp;
+static struct { int on, rink_row, rink_col, a_row, width; uint32_t gen; } rbp;
 static void rbp_start(void)
 {
-    rbp.on = 1; rbp.rink_row = rbp.a_row = 0; rbp.width = disp.width; rbp.gen = disp.layout_gen;
+    rbp.on = 1; rbp.rink_row = rbp.rink_col = rbp.a_row = 0; rbp.width = disp.width; rbp.gen = disp.layout_gen;
     rink_take();                                          /* (the marks so far: every row is made from what is there now) */
     memset(rk_stale, 0, sizeof rk_stale);
     memset(disp.tile_dirty_b, 0, sizeof disp.tile_dirty_b);
@@ -987,10 +987,12 @@ static int rbp_steps(int (*more)(void))                   /* (1: all its rows ma
 {
     if (rbp.rink_row < 32) {                              /* (changes since the last look: to rows made already, as changes after; the others are made from what is there) */
         rink_take();
-        for (int cy = rbp.rink_row; cy < 32; cy++) rk_stale[cy] = 0;
+        rk_stale[rbp.rink_row] &= rbp.rink_col ? col_mask(0, rbp.rink_col - 1) : 0;   /* (this row's columns made already keep their marks) */
+        for (int cy = rbp.rink_row + 1; cy < 32; cy++) rk_stale[cy] = 0;
     }
-    while (rbp.rink_row < 32) {
-        rink_run(rbp.rink_row++, 0, 63, 0);
+    while (rbp.rink_row < 32) {                           /* (a quarter row at a time: each piece short against the pass's time) */
+        rink_run(rbp.rink_row, rbp.rink_col, rbp.rink_col + 15, 0);
+        if ((rbp.rink_col += 16) == 64) { rbp.rink_col = 0; rbp.rink_row++; }
         if (more && !more()) return 0;
     }
     while (rbp.a_row < SH / 8) {
