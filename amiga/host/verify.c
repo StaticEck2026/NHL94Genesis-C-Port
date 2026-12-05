@@ -137,6 +137,7 @@ static uint32_t obj_lines(void) { return (uint32_t)screen_lines(); }   /* (disp_
 static inline ULONG clock_now(void) { return paced ? pace_count : vb_count; }
 #define OBJ_HEAVY 96                                      /* (the rink's cells on the screen a picture may wait on: about one cell row and a half) */
 static ULONG bg_due;
+static ULONG snd_bytes;                                  /* (the sample cache's size: see its allocation) */
 static ULONG draw_hist[2][8];                             /* (SKIP: the last pictures' drawing, raster lines: the composed picture's, the scrolled scene's) */
 static unsigned draw_hpos[2], undrawn_run;
 static int bg_more(void) { return clock_now() < bg_due; }   /* (the pass has time left: the next one not due yet) */
@@ -434,8 +435,11 @@ static void run_one(void)
         if (obj_chip) { obj_reset(obj_chip); blit_async(1); obj_clock = obj_lines; blit_clock = obj_lines; }
         else logf_("%s: SHOW: no Chip RAM for the scrolled scene; every picture composed\n", t->name);
         was_obj = 0;
-        snd_chip = (UBYTE *)CALL(SysBase, LVO_AllocMem, REG(D0, SOUND_CHIP_BYTES), REG(D1, MEMF_CHIP | MEMF_CLEAR));
-        sound_on = snd_chip && sound_start(snd_chip, SOUND_CHIP_BYTES, K->rom);
+        /* (the sample cache: 256 KB of Chip RAM, 128 KB on a machine without Fast RAM, the Audio bucket of
+         * amiga/notes/chip_budget.md: the PCM in play converted, the FM waveforms) */
+        snd_bytes = CALL(SysBase, LVO_AvailMem, REG(D1, MEMF_FAST)) ? SOUND_CHIP_BYTES : SOUND_CHIP_BYTES / 2;
+        snd_chip = (UBYTE *)CALL(SysBase, LVO_AllocMem, REG(D0, snd_bytes), REG(D1, MEMF_CHIP | MEMF_CLEAR));
+        sound_on = snd_chip && sound_start(snd_chip, snd_bytes, K->rom);
         sound_waves(K->waves);
         if (sound_on) audio_start();
         times = K->play ? NULL : malloc((size_t)frames_wanted * 4);
@@ -478,7 +482,7 @@ static void run_one(void)
         }
         if (sound_on) audio_stop();
         sound_on = 0;
-        if (snd_chip) CALL(SysBase, LVO_FreeMem, REG(A1, snd_chip), REG(D0, SOUND_CHIP_BYTES));
+        if (snd_chip) CALL(SysBase, LVO_FreeMem, REG(A1, snd_chip), REG(D0, snd_bytes));
         snd_chip = NULL;
         if (obj_chip) CALL(SysBase, LVO_FreeMem, REG(A1, obj_chip), REG(D0, OBJ_CHIP_BYTES));
         obj_chip = NULL;
@@ -598,9 +602,13 @@ static int load_pack(uint8_t *rom)
     if (n < 0) { free(buf); return 0; }
     uint32_t crc = 0, tl = 0;
     const char *err = pack_load(buf, (size_t)n, rom, &crc);
-    const uint8_t *t = err ? 0 : pack_tiles(buf, (size_t)n, &tl);
+    /* (the tile cache made ahead and the FM waveforms rendered ahead: kept only with Fast RAM, where they are
+     * a speed aid; on a stock A1200 the 416 KB and 62 KB they take are Chip RAM the budget has not got:
+     * the tiles are converted and the waveforms rendered when first used, as with a dump) */
+    int fast = CALL(SysBase, LVO_AvailMem, REG(D1, MEMF_FAST)) != 0;
+    const uint8_t *t = err || !fast ? 0 : pack_tiles(buf, (size_t)n, &tl);
     if (t && (K->tiles = malloc(tl))) { memcpy((void *)K->tiles, t, tl); K->tiles_len = tl; }   /* (the tile cache's blocks made ahead: kept across power-ons) */
-    const int8_t *w = err ? 0 : pack_waves(buf, (size_t)n);
+    const int8_t *w = err || !fast ? 0 : pack_waves(buf, (size_t)n);
     if (w && (K->waves = malloc(256 * 248))) memcpy((void *)K->waves, w, 256 * 248);   /* (the FM patches rendered already) */
     free(buf);
     if (!err && crc != ROM_CRC32) err = "made from another cartridge than the US/Europe one";
