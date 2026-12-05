@@ -103,3 +103,27 @@ reported with every timing run, as D-14 says.
 | S2 (if the owner agrees) | 100% by construction |
 | S3 | 100% with headroom: most scrolling passes within a frame |
 | S4, S6 | A-SPEED and the soak pass; the real machine confirms |
+
+## Results (2026-12-05, emulated A1200 + 8 MB Fast RAM, records_game's 12,000 passes)
+
+**S0, the baseline at the head (62b3110):** 96.4% at 60 Hz, 96.6% at 50 Hz; A-DISPLAY-PLANES PASS in both.
+Where the 4% went, by a replay of the pacing over NAME.drw and SHOW's new log of drawings over 3 frames:
+the 16-undrawn-then-forced cycle in active play (about 300 vblanks: a forced picture carries the work of the
+16 passes and its slowness kept the drawing guess high, so the next 16 went undrawn too); screen builds and
+rebuilds of 15 to 43 vblanks (about 180); the window's moves and plane A's changes (about 55). Plane A's tile
+check looked at all 896 cells for any changed tile (about 224 raster lines a pass for nothing).
+
+**S1:**
+
+| Commit | Change | Speed | Match passes drawn (of 7,000) |
+|---|---|---|---|
+| 62b3110 | S0 baseline | 96.4% | 1,064 (the 96.8% rerun) |
+| fa29b16 | plane A's tile check only on the rows drawn with a changed tile | 96.9% | |
+| (tried) | forced pictures out of the guess (A) / and the median (B) | 98.0% / 97.8% | 339 / 583: faster by drawing less, rejected |
+| this commit | the guess is the median of the last eight drawings (C) | 96.8% | **1,628**, forced 170 -> 81 |
+
+A-DISPLAY-PLANES PASS in every run. **What S1 found:** the speed figure alone hides the picture rate. In
+active play the logic (median 0.38 of a frame) and a drawing (median 0.26) fit a frame, yet only about one
+pass in four is drawn: the pacing carries up to 3 vblanks of lateness, and while it is behind, a pass whose
+next vblank is already due is not drawn. The remaining loss is the screen builds and the slow drawings'
+tail (p90 1.2 frames), and the picture rate is the open measure next to the speed. Next: see STATUS.md.

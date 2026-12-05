@@ -345,13 +345,13 @@ void plat_frame_done(long frame)
             ideal_ticks += f ? f : 1;
             if (clock_now() >= next_due) drawn = 0;
             /* nor one whose drawing would put the game more than the pacing's allowance behind: the
-             * worst of the last eight pictures' drawing (of this kind: the scrolled scene or the composed
+             * median of the last eight pictures' drawing (of this kind: the scrolled scene or the composed
              * picture) as its guess; after 16 passes not drawn, one is drawn all the same */
             else if (undrawn_run < 16) {
                 int kind = obj_chip && obj_scene();
                 ULONG est = 0, top = 0;                   /* (the second worst: one picture out of the way, a window's move, does not hold the next eight back) */
 #ifndef EST_RANK
-#define EST_RANK 2
+#define EST_RANK 4                                        /* (the median: the second worst left a match drawing 1 pass in 7, emulated; the median 1 in 4.3 at the same speed) */
 #endif
                 {                                         /* (the EST_RANK-th worst of the eight) */
                     ULONG v8[8];
