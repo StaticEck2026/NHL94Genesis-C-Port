@@ -1,0 +1,105 @@
+# The road to 100% speed (I-9, round 3)
+
+The goal (PROMPT.md 3.3, D-15): the game keeps the cartridge's pace, 59.92 passes a second at 60 Hz and
+the PAL rate at 50 Hz, with no pass late while a picture is shown; P11's A-SPEED wants 10% headroom on top.
+The baseline machine is an A1200 with Fast RAM (D-14). The stock 2 MB A1200 is measured as a goal, after
+the Chip RAM budget (D-20) lets a match load at all.
+
+## Where it stands (emulated, D-13)
+
+The paced playtest (P11.2: `NHL94VFY records_game SHOW TIME SKIP FRAMES 12000`, CIA-B pacing, D-18's
+undrawn passes) on an A1200 + 8 MB Fast RAM:
+
+| Commit | What | Speed against the cartridge |
+|---|---|---|
+| start of P11.2 | | 77.8% |
+| 32ab314 | I-9 round 2 | 88.6% |
+| 344c4ea | the rink's cells in 68020 code | 88.7% |
+| 79a4d86 | a pass left undrawn when its drawing would overrun the allowance | (no playtest) |
+| 091e4ec | players and puck from the cartridge's own art | **96.1%** |
+| 05fd1fd | a rebuild remakes the rink only when its plane moved | not yet measured |
+
+What 091e4ec's log says the last 4% is: the match's ordinary passes keep up. The time is lost in a few
+**rebuilds**: the in-match message bar's window moves and the menus' screen changes. Each one shows a
+picture after 20 to 30 vblanks, and the pacing drops anything past 3 vblanks of lateness (verify.c,
+`next_due + 3`). Four rebuilds cost 32,233 raster lines in all: 13,093 for the rink and 19,115 for plane A.
+The rink's changed cells are down to 9,566 lines.
+
+## The steps
+
+Run every step through the same gates: halcheck 7 of 7 (work RAM and every drawn frame equal), A-LOGIC
+on the seven scripts, and emulated A-DISPLAY-PLANES. Measure each one by the paced playtest, and record the
+figure in STATUS.md's I-9 row.
+
+### S0. Baseline at the head
+
+Run the paced playtest at the current head (05fd1fd plus the Chip RAM steps since). Log the lost vblanks by
+cause: rebuilds, undrawn catch-up, ordinary passes over their allowance. Run it at 60 Hz and at PAL 50 Hz.
+Every later step is judged against these numbers.
+
+### S1. Rebuilds within the pacing's allowance (the measured 4%)
+
+- **Plane A by its lines.** A window move redraws only the lines of plane A that the window uncovers or
+  covers (the title's I-8 fix, applied in the match), not all of plane A.
+- **The rink kept.** 05fd1fd already avoids remaking the rink when its plane hasn't moved. Measure what
+  remains of the 13,093 lines.
+- **Spread over passes.** When a rebuild would still take more than 2 vblanks, the old picture stays up while
+  the game runs on undrawn (as 79a4d86 does for ordinary passes). The buffers are finished a slice a pass,
+  and the new picture is shown once they're complete. The game's time is never lost, and the picture's change
+  is late by a few frames, as the cartridge's own screen builds are.
+
+The target is no rebuild costing more than 3 vblanks, with the playtest at 99% or better.
+
+### S2. The pacing's catch-up (a decision for the owner, D-18)
+
+The pacing gives up any lateness past 3 vblanks. A longer catch-up, for example up to 30 vblanks run undrawn
+(about half a second), turns every remaining slip into game time kept: the game reaches 100% of the
+cartridge's pace by construction, and the picture freezes briefly instead. This is one constant in verify.c
+and costs nothing elsewhere. It changes what the player sees after a long pass, so it's the owner's call.
+The recommendation is to do S1 first and use S2 for whatever S1 leaves.
+
+### S3. Headroom in active play (A-SPEED's 10%)
+
+Scrolling passes are a quarter of a match. At 32ab314 they took about 12.3 ms of logic and 20 ms of drawing,
+and 091e4ec cut the players' uploads further. To get 10% headroom without leaning on undrawn passes:
+
+1. **Profile one scrolling pass** at the head (`PROFILE FIRST LAST`) and split the time between the game's
+   code, the HAL's VDP handling and the scene.
+2. **The puck and its shadow as AGA hardware sprites.** Two of the eight sprites, in the 16-colour bank of
+   their palette line (BPLCON4), with priority against plane A set by BPLCON2. They then need no blit, restore
+   or cache slot. Players stay on the blitter: their 4 palette lines and up to 80 Genesis sprites don't fit
+   eight hardware sprites without heavy multiplexing.
+3. **The sprite table's path and the scene's per-sprite setup in 68020 code.** At 32ab314 that was about
+   0.6 ms a sprite across op_sprite, the blit setup and the queue. Use the hand-written assembly route
+   (D-16), as rink68.S did.
+4. **The game's hottest routines** from the profile (addframe2, the players' AI, DoGameFrame), in 68020 code
+   or with C changes under D-19. A-LOGIC checks that their behaviour is bit-for-bit the same.
+
+### S4. 50 Hz
+
+PAL gives 20 ms a pass at the PAL rate, so the same work has 20% more time. Confirm it with the playtest at
+50 Hz after S1. No separate work is expected.
+
+### S5. The stock A1200 (no Fast RAM)
+
+This is measured only after D-20's budget lets a match load: about 400 KB is still missing (chip_budget.md).
+The logic alone took 9.1 ms a pass on records_game at round 5, with Chip RAM contention, against 3.9 ms with
+Fast RAM. A full-speed match on the stock machine isn't expected. The aim there is the best speed that fits,
+reported with every timing run, as D-14 says.
+
+### S6. Proof
+
+- `tools/speedcheck.py` (D-15): no late pass with a picture shown, and never later than the cartridge with
+  the screen black.
+- P11's emulated soak of `PLAY`, three full games.
+- Finally a real A1200 run (D-13: emulator figures are provisional), the owner's, at 60 Hz and 50 Hz.
+
+## Order and the figure each step should reach
+
+| Step | Expected playtest (Fast RAM, 60 Hz) |
+|---|---|
+| S0 | about 96% (measured) |
+| S1 | 99% or more |
+| S2 (if the owner agrees) | 100% by construction |
+| S3 | 100% with headroom: most scrolling passes within a frame |
+| S4, S6 | A-SPEED and the soak pass; the real machine confirms |
