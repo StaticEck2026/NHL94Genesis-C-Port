@@ -726,11 +726,33 @@ static int spr_find(uint32_t key, int link, int *victim)
     return -1;
 }
 
+/* the cached sprite images that show a tile changed since they last looked (tile_dirty_s, the images'
+ * own marks), drawn this pass or not */
+static void spr_invalidate(void)
+{
+    struct disp *d = &disp;
+    if (!d->any_tile_dirty_s) return;
+    for (int i = 0; i < DISP_TILES / 8; i++) {
+        unsigned m = d->tile_dirty_s[i];
+        while (m) {
+            int t = i * 8 + __builtin_ctz(m);
+            m &= m - 1;
+            for (int w = 0; w < NSPR / 32; w++) {
+                uint32_t bits = tslot[t][w];
+                while (bits) { int sl = w * 32 + __builtin_ctz(bits); bits &= bits - 1; spr_key[sl].valid = 0; }
+            }
+        }
+    }
+    memset(d->tile_dirty_s, 0, sizeof d->tile_dirty_s);
+    d->any_tile_dirty_s = 0;
+}
+
 /* the images this pass needs and has not, built while the blitter is idle (before the restores are
  * queued: Chip RAM written then is not waiting behind the blitter) */
-static void spr_prebuild(void)
+static void spr_prebuild(int (*more)(void))
 {
     for (int i = 0; i < nsp; i++) {
+        if (more && !more()) return;
         uint32_t key = spr_keyof(&sp[i]);
         int victim, slot = spr_find(key, sp[i].link, &victim);
         if (slot >= 0) { spr_key[slot].used = pass_no; continue; }
@@ -971,6 +993,13 @@ void obj_background(int (*more)(void))
     /* then plane A's changed cells (the game's writes, the window's move), while there is time: a cell
      * drawn here compares equal at the next look, so what is left is all that is done again */
     if (more() && (disp.plane_dirty[0] || disp.plane_dirty[2] || disp.layout_dirty)) a_changes(0, disp.layout_dirty, more);
+    /* then the sprite images the sprite table shows now and the cache has not (most will still show) */
+    if (more()) {
+        memset(cpu_line, 0, sizeof cpu_line);
+        sprite_list();
+        spr_invalidate();
+        spr_prebuild(more);
+    }
 }
 
 static uint32_t ph_last;
@@ -1010,6 +1039,8 @@ void obj_update(void)
         a_ver++;
         napend[0] = napend[1] = 0;
         memset(spr_key, 0, sizeof spr_key);
+        memset(d->tile_dirty_s, 0, sizeof d->tile_dirty_s);
+        d->any_tile_dirty_s = 0;
         uint32_t r2 = obj_clock ? obj_clock() : 0;
         uint32_t r3 = obj_clock ? obj_clock() : 0;
         /* the blitter copies: the rink's first 320 pixels again at 512 (the bitmap and its mask), then
@@ -1038,19 +1069,8 @@ void obj_update(void)
     PHASE(0);
     memset(cpu_line, 0, sizeof cpu_line);
     sprite_list();
-    if (d->any_tile_dirty)                                /* the cached sprite images that show a changed tile, drawn this pass or not */
-        for (int i = 0; i < DISP_TILES / 8; i++) {
-            unsigned m = d->tile_dirty[i];
-            while (m) {
-                int t = i * 8 + __builtin_ctz(m);
-                m &= m - 1;
-                for (int w = 0; w < NSPR / 32; w++) {
-                    uint32_t bits = tslot[t][w];
-                    while (bits) { int sl = w * 32 + __builtin_ctz(bits); bits &= bits - 1; spr_key[sl].valid = 0; }
-                }
-            }
-        }
-    spr_prebuild();                                       /* (the blitter is idle still: nothing of this pass queued) */
+    spr_invalidate();
+    spr_prebuild(0);                                       /* (the blitter is idle still: nothing of this pass queued) */
     PHASE(2);
     int b = obj.shown ^ 1;
     uint8_t *buf = obj.buf[b];
