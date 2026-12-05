@@ -106,6 +106,8 @@ static uint64_t fnv(uint64_t h, const void *p, size_t n)
  * of a sprite's first four also goes into the renderer's sprite cache, as its own VDP does it */
 static mdrt_vdp refv;
 #define vram refv.s.vram
+static int bg_budget;                                     /* (HALCHECK_SKIP: the background work a pass not drawn may do) */
+static int bg_more(void) { return bg_budget-- > 0; }
 static unsigned long st_cell_bytes, st_tile_bytes, st_sat_bytes, st_hs_bytes;   /* this pass's VRAM bytes by what they are (HALCHECK_STATS) */
 static void vput(uint16_t a, uint8_t b)
 {
@@ -406,7 +408,12 @@ void plat_frame_done(long frame)
     static uint32_t lcg = 12345;
     lcg = lcg * 1103515245u + 12345u;
     skipped = getenv("HALCHECK_SKIP") && (lcg >> 16) % (uint32_t)atoi(getenv("HALCHECK_SKIP")) != 0;
-    if (skipped) { }
+    /* (as verify.c's SKIP: a pass whose picture waits on much is not drawn, and a pass not drawn does
+     * some of the next picture's work, here a random amount of it) */
+    if (!skipped && getenv("HALCHECK_SKIP") && objmode && obj_pending() > 96) skipped = 1;
+    if (skipped) {
+        if (objmode && (was_obj || obj_rebuild_waits())) { bg_budget = (int)((lcg >> 8) % 24u); obj_background(bg_more); }
+    }
     else if (objmode) { obj_update(); was_obj = 1; n_obj++; }
     else {
         if (was_obj) { obj_leave(); draw_invalidate(); was_obj = 0; }
@@ -608,7 +615,7 @@ int main(int argc, char **argv_in)
     if (bad_disp) printf(", first at frame %ld", first_bad_disp);
     printf("; the drawn bitplanes differ in %ld", bad_draw);
     if (bad_draw) printf(", first at frame %ld", first_bad_draw);
-    printf(" (%ld passes by the scrolled scene: %u rebuilds, %u lines by the CPU", n_obj, obj.rebuilds, obj.cpu_lines);
+    printf(" (%ld passes by the scrolled scene: %u rebuilds (%u made ahead), %u lines by the CPU", n_obj, obj.rebuilds, obj.pre_used, obj.cpu_lines);
     if (n_obj) printf("; a pass: %.0f blits, %.0f words blitted, %.1f rink cells, %.1f sprite images built, %.1f plane A cells", (double)blit_count / n_obj, (double)blit_words / n_obj,
                       (double)obj.rink_cells / n_obj, (double)obj.sprite_builds / n_obj, (double)obj.a_cells / n_obj);
     if (n_obj) printf("; words: restore %.0f, recut %.0f, plane A %.0f, sprites %.0f", (double)obj.w_restore / n_obj, (double)obj.w_recut / n_obj, (double)obj.w_a / n_obj, (double)obj.w_sprite / n_obj);

@@ -374,7 +374,7 @@ void plat_frame_done(long frame)
         uint32_t w0 = blit_wait_time;
         if (!drawn) {                                     /* (a pass not drawn: its time left goes to the next picture's work, the rink's cells and plane A's) */
             R->skipped++;
-            if (K->skip && !passing && objmode && was_obj && clock_now() < next_due) { bg_due = next_due; obj_background(bg_more); }
+            if (K->skip && !passing && objmode && (was_obj || obj_rebuild_waits()) && clock_now() < next_due) { bg_due = next_due; obj_background(bg_more); }
         }
         else if (objmode) {
             struct obj o0 = obj;

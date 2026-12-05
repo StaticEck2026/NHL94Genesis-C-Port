@@ -33,6 +33,7 @@ struct obj {
     uint32_t wait_start;
     uint32_t ph[6];
     uint32_t rb[5];                                       /* the rebuilds by part: the stale tiles before, the rink, plane A, the wait, the buffers copied */
+    uint32_t pre_used;                                    /* (rebuilds made ahead over passes not drawn) */
     uint32_t ph_rebuild, ph_rink, ph_a;                   /* inside phase 0: the rebuilds' time, the rink's changed cells, plane A's changes */                                       /* time by phase (obj_clock's units): the rink's and A's changes, the restores, the sprite list, A low + sprites low + recut, A high + sprites high, the CPU's lines and the end */                                  /* time waited for the last pass's blits at the start of an update (obj_clock's units) */
 };
 extern struct obj obj;
@@ -46,4 +47,5 @@ int obj_pixel(int x, int y);                              /* the shown buffer's 
 void obj_window(uint8_t *const planes[6]);                /* the shown window as six 40-byte-a-line planes (the planes' hash) */
 void obj_leave(void);                                     /* the picture went back to disp_draw.c: rebuild on the way in */
 int obj_pending(void);                                    /* the rink's cells waiting on the screen (SKIP: a pass with many is not drawn) */
-void obj_background(int (*more)(void));                   /* ... and they are made while more() says the pass has time */
+void obj_background(int (*more)(void));
+int obj_rebuild_waits(void);                              /* a rebuild comes (obj_background makes it ahead) */                   /* ... and they are made while more() says the pass has time */

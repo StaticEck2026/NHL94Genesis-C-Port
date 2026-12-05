@@ -422,10 +422,14 @@ static void a_run(int cy, int cx0, int cx1, int w0, int w1)
     }
 }
 
-/* all of it: as a_cell does, a cell row at a time made in Fast RAM and copied into the images in longs */
-static void a_layer(void)
+static void a_begin(void)                                 /* (plane A's images and masks emptied: the rows made after, by a_row) */
 {
-    chip_wait();
+    memset(a_row_lo, 0, sizeof a_row_lo);
+    memset(a_row_hi, 0, sizeof a_row_hi);
+    memset(a_lo, 0, sizeof a_lo);
+    memset(a_hi, 0, sizeof a_hi);
+    a_y0[0] = a_y0[1] = SH;
+    a_y1[0] = a_y1[1] = 0;
     {                                                     /* (the three images cleared by the blitter: the CPU writes only the lines with something) */
         struct blit bl = { 0 };
         bl.d = a_img;
@@ -436,46 +440,54 @@ static void a_layer(void)
         blit_run(&bl);
         blit_wait();
     }
-    static uint8_t st[3][6][SWMAX];                       /* (a line's plane rows: the image, the high mask, the low mask) */
     memset(a_tile_rows, 0, sizeof a_tile_rows);
-    for (int cy = 0; cy < SH / 8; cy++) {
-        int w0, w1;
-        window_span(cy * 8, &w0, &w1);
-        uint16_t ent[SWMAX];
+}
+static void a_row(int cy)                                 /* (a cell row of plane A and the window, after a_begin) */
+{
+    static uint8_t st[3][6][SWMAX];                       /* (a line's plane rows: the image, the high mask, the low mask) */
+    int w0, w1;
+    window_span(cy * 8, &w0, &w1);
+    uint16_t ent[SWMAX];
+    for (int cx = 0; cx < SW; cx++) {
+        int win = cx * 8 >= w0 && cx * 8 < w1;
+        ent[cx] = win ? disp.cell[2][cy * disp.win_w + cx] : disp.cell[0][cy * 64 + cx];
+        a_ent[cy][cx] = ent[cx];
+        a_tile_rows[ent[cx] & 0x7FF] |= 1u << cy;
+        obj.a_cells++;
+    }
+    for (int r = 0; r < 8; r++) {
+        int y = cy * 8 + r, any = 0;
+        memset(st, 0, sizeof st);
         for (int cx = 0; cx < SW; cx++) {
-            int win = cx * 8 >= w0 && cx * 8 < w1;
-            ent[cx] = win ? disp.cell[2][cy * disp.win_w + cx] : disp.cell[0][cy * 64 + cx];
-            a_ent[cy][cx] = ent[cx];
-            a_tile_rows[ent[cx] & 0x7FF] |= 1u << cy;
-            obj.a_cells++;
+            unsigned e = ent[cx];
+            if (!disp.tile[e & 0x7FF][(e & 0x1000) ? 7 - r : r]) continue;   /* (a blank row: nothing; the counts and masks were cleared) */
+            any = 1;
+            uint8_t p6[6], m;
+            cell_row(e, r, p6, &m);
+            uint8_t hi = (e & 0x8000) ? m : 0, lo = (e & 0x8000) ? 0 : m;
+            for (int k = 0; k < 6; k++) { st[0][k][cx] = p6[k]; st[1][k][cx] = hi; st[2][k][cx] = lo; }
+            a_row_hi[y] = (int16_t)(a_row_hi[y] + (hi != 0) - (a_hi[y][cx] != 0));
+            a_row_lo[y] = (int16_t)(a_row_lo[y] + (lo != 0) - (a_lo[y][cx] != 0));
+            a_hi[y][cx] = hi;
+            a_lo[y][cx] = lo;
+            if (hi) { if (y < a_y0[1]) a_y0[1] = y; if (y >= a_y1[1]) a_y1[1] = y + 1; }
+            if (lo) { if (y < a_y0[0]) a_y0[0] = y; if (y >= a_y1[0]) a_y1[0] = y + 1; }
         }
-        for (int r = 0; r < 8; r++) {
-            int y = cy * 8 + r, any = 0;
-            memset(st, 0, sizeof st);
-            for (int cx = 0; cx < SW; cx++) {
-                unsigned e = ent[cx];
-                if (!disp.tile[e & 0x7FF][(e & 0x1000) ? 7 - r : r]) continue;   /* (a blank row: nothing; the counts and masks were cleared) */
-                any = 1;
-                uint8_t p6[6], m;
-                cell_row(e, r, p6, &m);
-                uint8_t hi = (e & 0x8000) ? m : 0, lo = (e & 0x8000) ? 0 : m;
-                for (int k = 0; k < 6; k++) { st[0][k][cx] = p6[k]; st[1][k][cx] = hi; st[2][k][cx] = lo; }
-                a_row_hi[y] = (int16_t)(a_row_hi[y] + (hi != 0) - (a_hi[y][cx] != 0));
-                a_row_lo[y] = (int16_t)(a_row_lo[y] + (lo != 0) - (a_lo[y][cx] != 0));
-                a_hi[y][cx] = hi;
-                a_lo[y][cx] = lo;
-                if (hi) { if (y < a_y0[1]) a_y0[1] = y; if (y >= a_y1[1]) a_y1[1] = y + 1; }
-                if (lo) { if (y < a_y0[0]) a_y0[0] = y; if (y >= a_y1[0]) a_y1[0] = y + 1; }
-            }
-            if (!any) continue;                           /* (a blank line: the images were cleared by the blitter) */
-            for (int k = 0; k < 6; k++) {
-                uint32_t o = (uint32_t)(y * 6 + k) * AW;
-                memcpy(a_img + o, st[0][k], (size_t)SW);
-                memcpy(a_hi_m + o, st[1][k], (size_t)SW);
-                memcpy(a_lo_m + o, st[2][k], (size_t)SW);
-            }
+        if (!any) continue;                               /* (a blank line: the images were cleared by the blitter) */
+        for (int k = 0; k < 6; k++) {
+            uint32_t o = (uint32_t)(y * 6 + k) * AW;
+            memcpy(a_img + o, st[0][k], (size_t)SW);
+            memcpy(a_hi_m + o, st[1][k], (size_t)SW);
+            memcpy(a_lo_m + o, st[2][k], (size_t)SW);
         }
     }
+}
+/* all of it: a cell row at a time made in Fast RAM and copied into the images in longs */
+static void a_layer(void)
+{
+    chip_wait();
+    a_begin();
+    for (int cy = 0; cy < SH / 8; cy++) a_row(cy);
 }
 
 /* the cells of plane A and the window that were written or show a changed tile (the screen's part:
@@ -1001,6 +1013,59 @@ static void rink_visible(int px0, int py0, int (*more)(void))
  * the next picture while the pass has time. A pass whose picture would wait on many of them is not
  * drawn: they are made over the passes that follow, the last picture staying up (as a pass not drawn
  * for time does, D-18), and every picture drawn is whole */
+/* a rebuild made ahead (verify.c, SKIP): the rink and plane A made over passes not drawn while the
+ * last picture stays up (neither is on the screen: the buffers are), obj_update then making only what
+ * changed since and copying the rink into the buffers. A register that places them changing on the
+ * way starts it again */
+static const uint8_t pre_reg_list[] = { 2, 3, 4, 5, 11, 12, 13, 16, 17, 18 };
+static struct { int on, ready, rink_redo, stage, cy, width; uint8_t regs[sizeof pre_reg_list]; } pre;
+static int pre_same(void)
+{
+    if (pre.width != disp.width) return 0;
+    for (unsigned i = 0; i < sizeof pre_reg_list; i++) if (pre.regs[i] != disp.reg[pre_reg_list[i]]) return 0;
+    return 1;
+}
+static int pre_work(int (*more)(void))                    /* (1: made, the rebuild waits only on obj_update) */
+{
+    if (pre.on && !pre_same()) pre.on = pre.ready = 0;
+    if (!pre.on) {
+        pre.on = 1;
+        pre.ready = 0;
+        pre.width = disp.width;
+        for (unsigned i = 0; i < sizeof pre_reg_list; i++) pre.regs[i] = disp.reg[pre_reg_list[i]];
+        pre.rink_redo = !active || (disp.layout_regs & ((1u << 4) | (1u << 16)));
+        pre.stage = 0;
+        pre.cy = 0;
+        chip_wait();                                      /* (the last picture's blits read the rink and plane A) */
+        if (pre.rink_redo) {
+            memset(rk_stale, 0, sizeof rk_stale);
+            memset(disp.tile_dirty_b, 0, sizeof disp.tile_dirty_b);
+            disp.any_tile_dirty_b = 0;
+        }
+    }
+    WPX = disp.width;
+    SW = WPX / 8;
+    if (pre.stage == 0) {                                 /* the rink */
+        if (pre.rink_redo) {
+            while (pre.cy < 32) { rink_run(pre.cy++, 0, 63, 0); if (!more()) return 0; }
+        } else {
+            rink_take();
+            rink_visible(scene_px0(), disp.vs[1] & 255, more);
+            if (!more()) return 0;
+        }
+        pre.stage = 1;
+        pre.cy = 0;
+    }
+    if (pre.stage == 1) { a_begin(); pre.stage = 2; if (!more()) return 0; }
+    if (pre.stage == 2) {                                 /* plane A and the window, a cell row at a time */
+        while (pre.cy < SH / 8) { a_row(pre.cy++); if (pre.cy < SH / 8 && !more()) return 0; }
+        pre.stage = 3;
+        pre.ready = 1;
+    }
+    return pre.ready;
+}
+int obj_rebuild_waits(void) { return !active || (disp.layout_dirty && (disp.layout_regs & ~((1u << 17) | (1u << 18)))); }
+
 static int rink_layout_waits(void)
 {
     const uint32_t win_regs = (1u << 17) | (1u << 18);
@@ -1008,7 +1073,7 @@ static int rink_layout_waits(void)
 }
 int obj_pending(void)
 {
-    if (rink_layout_waits()) return 0;                    /* (a rebuild comes: all of it then) */
+    if (rink_layout_waits()) return pre.ready && pre_same() ? 0 : 0x7FFF;   /* (a rebuild comes: made ahead over passes not drawn, the last picture staying up) */
     WPX = disp.width;
     SW = WPX / 8;
     rink_take();
@@ -1040,7 +1105,7 @@ int obj_pending(void)
 }
 void obj_background(int (*more)(void))
 {
-    if (rink_layout_waits()) return;
+    if (rink_layout_waits()) { pre_work(more); return; }
     WPX = disp.width;
     SW = WPX / 8;
     waited = 0;
@@ -1084,23 +1149,27 @@ void obj_update(void)
          * in from the composed picture; another layout change (the width, the scroll table's or the
          * window's place) leaves it as it is, its waiting cells made */
         int rink_redo = !active || (d->layout_regs & ((1u << 4) | (1u << 16)));
-        if (rink_redo) {
-            for (int cy = 0; cy < 32; cy++) rink_run(cy, 0, 63, 0);
-            memset(rk_stale, 0, sizeof rk_stale);
-            memset(d->tile_dirty_b, 0, sizeof d->tile_dirty_b);
-            d->any_tile_dirty_b = 0;
-        } else {
+        uint32_t r1;
+        if (pre.ready && pre_same()) {                    /* (made ahead over passes not drawn: only what changed since) */
             rink_take();
             rink_visible(scene_px0(), d->vs[1] & 255, 0);
+            r1 = obj_clock ? obj_clock() : 0;
+            a_changes(d->any_tile_dirty && used_tiles_changed() && a_tiles_changed(), 0, 0);
+            obj.pre_used++;
+        } else {
+            if (rink_redo) {
+                for (int cy = 0; cy < 32; cy++) rink_run(cy, 0, 63, 0);
+                memset(rk_stale, 0, sizeof rk_stale);
+                memset(d->tile_dirty_b, 0, sizeof d->tile_dirty_b);
+                d->any_tile_dirty_b = 0;
+            } else {
+                rink_take();
+                rink_visible(scene_px0(), d->vs[1] & 255, 0);
+            }
+            r1 = obj_clock ? obj_clock() : 0;
+            a_layer();
         }
-        uint32_t r1 = obj_clock ? obj_clock() : 0;
-        memset(a_row_lo, 0, sizeof a_row_lo);
-        memset(a_row_hi, 0, sizeof a_row_hi);
-        memset(a_lo, 0, sizeof a_lo);
-        memset(a_hi, 0, sizeof a_hi);
-        a_y0[0] = a_y0[1] = SH;
-        a_y1[0] = a_y1[1] = 0;
-        a_layer();
+        pre.on = pre.ready = 0;
         a_ver++;
         napend[0] = napend[1] = 0;
         memset(spr_key, 0, sizeof spr_key);
@@ -1221,7 +1290,7 @@ void obj_update(void)
     d->plane_dirty[0] = d->plane_dirty[1] = d->plane_dirty[2] = 0;
 }
 
-void obj_leave(void) { active = 0; b_px0[0] = b_px0[1] = -1; }
+void obj_leave(void) { pre.on = pre.ready = 0; active = 0; b_px0[0] = b_px0[1] = -1; }
 
 /* the shown window as six planes of 40 bytes a line (a 256-pixel picture at the left), for the
  * planes' hash both sides compute */
