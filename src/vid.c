@@ -1,0 +1,70 @@
+/* src/vid.h sent through the video chip's ports, as middle94.asm did (the reference build's way).
+ * Weak: a platform with its own display gives its own (the Amiga's: amiga/host/hal_core.c). */
+#include "game.h"
+#include "hal.h"
+#include "symbols_gen.h"
+#include "vid.h"
+
+static uint32_t vram_write_cmd(uint16_t a) { return (uint32_t)(0x4000 | (a & 0x3FFF)) << 16 | (a >> 14); }
+
+/* DoDMA's .nd, the chip's part (the caller holds the Z80's bus and the interrupt mask) */
+__attribute__((weak)) void vid_upload(uint32_t src, uint16_t words, uint16_t vram)
+{
+    vdp_ctrl16(SYM_VDPR_MODE2 + 0x54);
+    vdp_ctrl16(SYM_VDPR_AUTOINC + 0x02);
+    vdp_ctrl16((uint16_t)(0x9300 | (words & 0xFF)));
+    vdp_ctrl16((uint16_t)(0x9400 | (words >> 8)));
+    uint32_t s = src >> 1;
+    vdp_ctrl16((uint16_t)(0x9500 | (s & 0xFF)));
+    vdp_ctrl16((uint16_t)(0x9600 | ((s >> 8) & 0xFF)));
+    vdp_ctrl16((uint16_t)(SYM_VDPR_DMASRCH | ((s >> 16) & 0x7F)));
+    uint32_t cmd = (uint32_t)(vram >> 14) << 16 | (vram & 0x3FFF) | 0x804000;
+    vdp_ctrl16((uint16_t)cmd);
+    vdp_ctrl16((uint16_t)(cmd >> 16));
+    while (vdp_status() & 2) {}
+    vdp_ctrl16(SYM_VDPR_MODE2 + 0x64);
+    if ((int32_t)src < 0) {                               /* (from RAM: the first word again by hand, the DMA bug) */
+        vdp_ctrl(vram_write_cmd(vram));
+        vdp_data(m16(src));
+    }
+}
+
+/* DoDMA_nd2, the chip's part */
+__attribute__((weak)) void vid_copy(uint16_t words, uint16_t dst, uint16_t src)
+{
+    vdp_ctrl16(SYM_VDPR_MODE2 + 0x54);
+    vdp_ctrl16(SYM_VDPR_AUTOINC + 0x01);
+    vdp_ctrl16((uint16_t)(0x9300 | (words & 0xFF)));
+    vdp_ctrl16((uint16_t)(0x9400 | (words >> 8)));
+    vdp_ctrl16((uint16_t)(0x9500 | (src & 0xFF)));
+    vdp_ctrl16((uint16_t)(0x9600 | (src >> 8)));
+    vdp_ctrl16(SYM_VDPR_DMASRCH + 0xC0);
+    uint32_t cmd = (uint32_t)(dst & 0x3FFF) << 16 | (dst >> 14) | 0xC0;
+    vdp_ctrl16((uint16_t)(cmd >> 16));
+    vdp_ctrl16((uint16_t)cmd);
+    while (vdp_status() & 2) {}
+    vdp_ctrl16(SYM_VDPR_MODE2 + 0x64);
+    vdp_ctrl16(SYM_VDPR_AUTOINC + 0x02);
+}
+
+__attribute__((weak)) void vid_fill(uint16_t vram, uint16_t pairs, uint32_t pair)
+{
+    vdp_ctrl(vram_write_cmd(vram));
+    while (pairs--) { vdp_data((uint16_t)(pair >> 16)); vdp_data((uint16_t)pair); }
+}
+
+__attribute__((weak)) void vid_palette_set(int i, uint16_t colour)
+{
+    vdp_ctrl((uint32_t)(0xC000 | (2 * i)) << 16);
+    vdp_data(colour);
+}
+__attribute__((weak)) uint16_t vid_palette_get(int i)
+{
+    vdp_ctrl((uint32_t)(2 * i) << 16 | 0x20);
+    return vdp_read();
+}
+__attribute__((weak)) void vid_palette_all(void)
+{
+    vdp_ctrl(CRAM_W);
+    for (int i = 0; i < 0x40; i += 2) vdp_data32((uint32_t)g.palfadenew[i] << 16 | g.palfadenew[i + 1]);
+}

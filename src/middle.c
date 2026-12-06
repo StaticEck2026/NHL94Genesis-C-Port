@@ -9,6 +9,7 @@
 #include "hal.h"
 #include "rom.h"
 #include "symbols_gen.h"
+#include "vid.h"
 
 /* the address word pair of a VDP write command for VRAM address a: high word 01aa aaaa
  * aaaa aaaa, low word 0000 0000 0000 00aa (asl.l #2 / lsr.w #2 / ori.w #$4000 / swap) */
@@ -55,29 +56,14 @@ static void read_pad(uint8_t pad, uint16_t *last, uint16_t *d0, uint16_t *d1, ui
  * RAM writes its first word again by hand afterwards (the DMA bug the comment mentions). */
 static void dma_68k(uint32_t src, uint16_t words, uint16_t vram)
 {
-    vdp_ctrl16(SYM_VDPR_MODE2 + 0x54);
-    vdp_ctrl16(SYM_VDPR_AUTOINC + 0x02);
-    vdp_ctrl16((uint16_t)(0x9300 | (words & 0xFF)));
-    vdp_ctrl16((uint16_t)(0x9400 | (words >> 8)));
-    uint32_t s = src >> 1;
-    vdp_ctrl16((uint16_t)(0x9500 | (s & 0xFF)));
-    vdp_ctrl16((uint16_t)(0x9600 | ((s >> 8) & 0xFF)));
-    vdp_ctrl16((uint16_t)(SYM_VDPR_DMASRCH | ((s >> 16) & 0x7F)));
     uint32_t split = (uint32_t)(vram >> 14) << 16 | (vram & 0x3FFF);
     g.dmaram = split | 0x804000;
     uint16_t sr = cpu_get_sr();
     cpu_set_sr(0x2700);
     z80_busreq(0x100);
     while (z80_busack() & 1) {}
-    vdp_ctrl16((uint16_t)g.dmaram);
-    vdp_ctrl16((uint16_t)(g.dmaram >> 16));
-    WaitDMA();
-    vdp_ctrl16(SYM_VDPR_MODE2 + 0x64);
+    vid_upload(src, words, vram);
     z80_busreq(0);
-    if ((int32_t)src < 0) {
-        vdp_ctrl(vram_write_cmd(vram));
-        vdp_data(m16(src));
-    }
     cpu_set_sr(sr);
 }
 
@@ -163,15 +149,12 @@ void cramfade(void)
     if ((int16_t)g.palcount > 0x18) return;
     unsigned shift = (g.palcount % 3) * 4;
     uint16_t step = (uint16_t)(2 << shift), mask = (uint16_t)(0xE << shift);
-    for (uint16_t a = 0; a < 0x80; a += 2) {
-        vdp_ctrl((uint32_t)a << 16 | 0x20);              /* CRAM read */
-        uint16_t col = vdp_read();
-        int16_t cur = (int16_t)(col & mask), want = (int16_t)(g.palfadenew[a >> 1] & mask);
+    for (int i = 0; i < 0x40; i++) {
+        uint16_t col = vid_palette_get(i);
+        int16_t cur = (int16_t)(col & mask), want = (int16_t)(g.palfadenew[i] & mask);
         if (cur == want) continue;
         cur = (int16_t)(cur + (cur < want ? step : -step));
-        col = (uint16_t)((col & ~mask) | cur);
-        vdp_ctrl((uint32_t)(0xC000 | a) << 16);          /* CRAM write */
-        vdp_data(col);
+        vid_palette_set(i, (uint16_t)((col & ~mask) | cur));
     }
 }
 
@@ -181,8 +164,7 @@ void CopyPaletteToCRAM(void)
 {
     uint16_t saved = g.disflags;
     g.disflags |= HI(dfng);
-    vdp_ctrl(CRAM_W);
-    for (int i = 0; i < 0x40; i += 2) vdp_data32((uint32_t)g.palfadenew[i] << 16 | g.palfadenew[i + 1]);
+    vid_palette_all();
     ST_W(g.palcount);
     g.disflags = saved;
 }
@@ -448,21 +430,10 @@ void DoDMA_nd2(uint16_t words, uint16_t dst, uint16_t src)
 {
     uint16_t saved = g.disflags;
     g.disflags |= HI(dfng);
-    vdp_ctrl16(SYM_VDPR_MODE2 + 0x54);
-    vdp_ctrl16(SYM_VDPR_AUTOINC + 0x01);
-    vdp_ctrl16((uint16_t)(0x9300 | (words & 0xFF)));
-    vdp_ctrl16((uint16_t)(0x9400 | (words >> 8)));
-    vdp_ctrl16((uint16_t)(0x9500 | (src & 0xFF)));
-    vdp_ctrl16((uint16_t)(0x9600 | (src >> 8)));
-    vdp_ctrl16(SYM_VDPR_DMASRCH + 0xC0);
     g.dmaram = (uint32_t)(dst & 0x3FFF) << 16 | (dst >> 14) | 0xC0;
     z80_busreq(0x100);
     while (z80_busack() & 1) {}
-    vdp_ctrl16((uint16_t)(g.dmaram >> 16));
-    vdp_ctrl16((uint16_t)g.dmaram);
-    WaitDMA();
-    vdp_ctrl16(SYM_VDPR_MODE2 + 0x64);
-    vdp_ctrl16(SYM_VDPR_AUTOINC + 0x02);
+    vid_copy(words, dst, src);
     z80_busreq(0);
     g.disflags = saved;
 }
@@ -471,14 +442,9 @@ void DoDMA_nd2(uint16_t words, uint16_t dst, uint16_t src)
  * port, two words a pass (through dmaram). */
 void DoFill(uint16_t words, uint16_t vram, uint16_t tile)
 {
-    vdp_ctrl(vram_write_cmd(vram));
     uint32_t pair = (uint32_t)tile << 16 | tile;
-    uint16_t n = (uint16_t)((words >> 1) - 1);
-    do {
-        g.dmaram = pair;
-        vdp_data((uint16_t)(g.dmaram >> 16));
-        vdp_data((uint16_t)g.dmaram);
-    } while (n-- != 0);
+    g.dmaram = pair;
+    vid_fill(vram, (uint16_t)((uint16_t)((words >> 1) - 1) + 1), pair);
 }
 
 /* middle94.asm:WaitDMA. Spin while the VDP status says a DMA is running. */

@@ -1,0 +1,16 @@
+/* The game's display requests as whole operations (amiga/notes/native_plan.md, stage N1): what each one
+ * does, not the video chip's command protocol. The defaults (src/vid.c, weak) send them as the cartridge
+ * did, through hal.h's ports, for the reference build; the Amiga build gives its own, straight to its
+ * display (amiga/host/hal_core.c). Each leaves the game's work RAM as the original sequence did: the
+ * callers keep their own RAM writes (dmaram, disflags) and the interrupt mask changes. */
+#ifndef VID_H
+#define VID_H
+#include <stdint.h>
+
+void vid_upload(uint32_t src, uint16_t words, uint16_t vram);   /* words from a 68000 address (cartridge or work RAM) to VRAM */
+void vid_copy(uint16_t words, uint16_t dst, uint16_t src);      /* VRAM to VRAM, byte by byte */
+void vid_fill(uint16_t vram, uint16_t pairs, uint32_t pair);    /* pairs of words, the same pair each time */
+void vid_palette_set(int i, uint16_t colour);                   /* colour RAM entry i (0-63) */
+uint16_t vid_palette_get(int i);
+void vid_palette_all(void);                                     /* all 64 of palfadenew, as CopyPaletteToCRAM */
+#endif

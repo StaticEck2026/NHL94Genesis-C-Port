@@ -23,6 +23,7 @@
 #include "hal.h"
 #include "mem.h"
 #include "hal_core.h"
+#include "vid.h"
 
 struct core core;
 
@@ -241,6 +242,48 @@ __attribute__((noinline)) static void data16(uint16_t w)
 }
 
 void vdp_ctrl16(uint16_t v) { TRACE_CALLER(); ctrl16(v); }
+
+/* src/vid.h: the game's uploads as whole operations (stage N1, amiga/notes/native_plan.md), not through the
+ * command port: the registers and the transfer the port's sequence would have left (the same requests to
+ * the display, in the same order, and the same state for the parts of the game still on the port) */
+static inline void set_reg(int r, uint8_t v) { core.reg[r] = v; plat_reg(r, v); core.inc = core.reg[15]; }
+void vid_upload(uint32_t src, uint16_t words, uint16_t vram)
+{
+    TRACE_CALLER();
+    struct core *c = &core;
+    uint32_t s = src >> 1;
+    set_reg(1, 0x54); set_reg(15, 2);
+    set_reg(19, (uint8_t)words); set_reg(20, (uint8_t)(words >> 8));
+    set_reg(21, (uint8_t)s); set_reg(22, (uint8_t)(s >> 8)); set_reg(23, (uint8_t)((s >> 16) & 0x7F));
+    c->pending = 0;
+    c->addr_hi = (uint16_t)((vram >> 14) << 14);
+    c->addr = vram;
+    c->code = 0x21;
+    dma_68k();
+    set_reg(1, 0x64);
+    wmode_sync();
+    if ((int32_t)src < 0) {                               /* (from RAM: the first word again, as the game does) */
+        c->addr = vram;
+        c->code = 0x01;
+        wmode_sync();
+        vdp_data(m16(src));
+    }
+}
+void vid_copy(uint16_t words, uint16_t dst, uint16_t src)
+{
+    TRACE_CALLER();
+    struct core *c = &core;
+    set_reg(1, 0x54); set_reg(15, 1);
+    set_reg(19, (uint8_t)words); set_reg(20, (uint8_t)(words >> 8));
+    set_reg(21, (uint8_t)src); set_reg(22, (uint8_t)(src >> 8)); set_reg(23, 0xC0);
+    c->pending = 0;
+    c->addr_hi = (uint16_t)((dst >> 14) << 14);
+    c->addr = dst;
+    c->code = 0x30;
+    dma_copy();
+    set_reg(1, 0x64); set_reg(15, 2);
+    wmode_sync();
+}
 
 /* a command as one long (move.l to the control port), the usual way the game sets an address: both
  * halves at once when no command is half-written, the first half is not a register write, and the VDP
