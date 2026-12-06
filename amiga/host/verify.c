@@ -366,7 +366,9 @@ void plat_frame_done(long frame)
                         for (int b = a + 1; b < 8; b++) if (v8[b] > v8[a]) { ULONG x = v8[a]; v8[a] = v8[b]; v8[b] = x; }
                     est = v8[EST_RANK - 1]; (void)top;
                 }
-                if (clock_now() + (est + T - 1) / T > next_due + 1) { drawn = 0; R->und_est++; why = 2; dbg_est = (est >> 4 > 0x7F ? 0x7F : est >> 4) | (ULONG)kind << 7; }
+                /* (a guess of k frames holds a picture back for k passes at most, not 16: the title's credits drew 1
+                 * pass in 17 after the logo's few long pictures, each of them 16 passes' scroll and so long again) */
+                if (clock_now() + (est + T - 1) / T > next_due + 1 && undrawn_run < (est + T - 1) / T + 1) { drawn = 0; R->und_est++; why = 2; dbg_est = (est >> 4 > 0x7F ? 0x7F : est >> 4) | (ULONG)kind << 7; }
             }
         }
         int passing = K->play && hal_skipping;            /* (PLAY: a screen the game lets the port pass over, the EA Sports screen: run at once, undrawn) */
