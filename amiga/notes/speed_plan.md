@@ -138,7 +138,10 @@ tail (p90 1.2 frames), and the picture rate is the open measure next to the spee
 | df873c7 | a_run's counts once a line (4.5 lines a cell) | 96.9% | 2,304 |
 | 96a02fb | Chip RAM runs copied in longs from 4 bytes (4.2 lines a cell) | 96.9% | 2,308 |
 | 43d0488 | plane A's cell rows in 68020 code, arow68.S (3.6 lines a cell) | 97.4% | 2,309 |
-| 73dda14 | a sprite's image: each tile looked up once a band of 8 rows, not every row | **97.8%** | **2,567** |
+| 73dda14 | a sprite's image: each tile looked up once a band of 8 rows, not every row | 97.8% | 2,567 |
+| abbcede | the profiler samples the whole frame, its lines moving (no effect on play) | | |
+| 6ec7bc2 | a sprite image's band of eight rows in 68020 code, sprband68.S | **98.0%** | **2,656** |
+| (reverted) | sprite_list's line limits counted only where sprites start or end | 97.9% | 2,324: the sprite phase 31 -> 35 lines |
 
 b72eab3 fixes a real fault: after the message bar's window moved, the background redraw of plane A asked for
 time after every row, empty ones included, and never reached the bottom rows, so 136 cells stayed waiting
@@ -153,4 +156,5 @@ measured mode) A-DISPLAY-PLANES passes. That combination is to be looked at sepa
 Profiling note: prof.c samples on a copper interrupt at 30 fixed raster lines a frame, and the passes are
 paced to the vblank, so code that runs at the same point of every pass is over- or under-counted (ctrl16:
 3.9% of the match's samples for about 13 calls a pass, bunched at its entry and after its call into
-dma_68k). Read per-function shares of the VDP port path with care; the sample lines should be varied.
+dma_68k). abbcede moves the sample lines over the whole frame; the profile came out much the same, so
+ctrl16's share is real and not yet explained (about 14 calls a pass on the host).
