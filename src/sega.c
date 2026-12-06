@@ -5,6 +5,7 @@
 #include "hal.h"
 #include "rom.h"
 #include "symbols_gen.h"
+#include "vid.h"
 
 /* sega/SegaInit.asm:SegaInit. A cold start (the I/O chip's control registers still 0) sets
  * everything up from the tables at reg_set; a reset (hot start) only checks the VDP. */
@@ -14,9 +15,7 @@ void SegaInit(void)
         const uint8_t *t = rom_ptr(SYM_vreg_dt);          /* the VDP's registers, then the rest */
         if (pad_read(0xA10001) & 0xF) tmss_write(0x53454741);   /* 'SEGA' to the TMSS register */
         vdp_status();
-        for (int r = 0; r < 24; r++) vdp_ctrl16((uint16_t)(0x8000 | r << 8 | *t++));
-        vdp_ctrl(rd32(t)); t += 4;                        /* VRAM fill from 0, $FFFF bytes */
-        vdp_data(0);
+        t = vid_power_on(t);                              /* the 24 registers, VRAM filled from 0 */
         z80_busreq(0x100);
         z80_reset(0x100);
         while (z80_busack() & 1) {}
@@ -25,11 +24,7 @@ void SegaInit(void)
         z80_busreq(0);
         z80_reset(0x100);
         ram_fill(ram_at(RAM_BASE), 0, RAM_SIZE);
-        vdp_ctrl(rd32(t)); t += 4;                        /* reg 1 = 4 (display off), reg 15 = 2 */
-        vdp_ctrl(rd32(t)); t += 4;                        /* CRAM */
-        for (int i = 0; i < 32; i++) vdp_data32(0);
-        vdp_ctrl(rd32(t)); t += 4;                        /* VSRAM */
-        for (int i = 0; i < 20; i++) vdp_data32(0);
+        t = vid_power_on_clear(t);                        /* display off, the colours and the vertical scroll 0 */
         for (int i = 0; i < 4; i++) psg_write(*t++);      /* the four channels silent */
         z80_reset(0);
     }

@@ -62,3 +62,19 @@ pack take 1,505 KB; the screen taken, 7,495 KB left. Program: code 364 KB, stati
 
 Disk (the private one-disk build): program deflated 213 KB, the pack deflated 570 KB, launcher 8 KB,
 texts 3 KB: about 795 KB of 880 KB (90%).
+
+
+## N1 progress (2026-12-06)
+
+Every display write in src/ now goes through src/vid.h's operations (a424d0b .. this commit; halcheck 7/7
+after each): uploads, copies, fills, palette (set, get, all), vertical scroll, mode (32/40 columns), window,
+scroll mode, horizontal scroll table, layout (the maps' and tables' places), border, VRAM clear, runs of map
+cells (vid_write: the printing, dobitmap's rows, remap's tiles, the team blocks), single longs, and the
+power-on and checksum-failure screens. Left in src/: reads only (vdp_hv16 as a random source in the game's
+logic, vdp_status for PAL and WaitDMA) and Vmaddr / xyVmMap (no callers left in src/ but their own).
+
+The Amiga gives its own vid_upload, vid_copy, vid_vscroll; the rest are the weak defaults, which still go
+through hal_core's chip model. Next (N1b): the Amiga's own version of every operation, straight to the
+display (disp_*), and the model's command latch, DMA registers, auto-increment and FIFO history removed. The
+VRAM/VSRAM image the display needs stays (as the display's own data, not a chip's); halcheck's VDP hash
+then changes meaning (allowed: work RAM stays exact).

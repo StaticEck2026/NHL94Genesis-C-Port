@@ -117,3 +117,29 @@ __attribute__((weak)) void vid_layout(int wide_map, uint16_t a, uint16_t b, uint
     vdp_ctrl16((uint16_t)(0x8D00 | (hscroll >> 8 >> 2)));
 }
 __attribute__((weak)) void vid_border(int colour) { vdp_ctrl16((uint16_t)(SYM_VDPR_BGCOL + colour)); }
+
+__attribute__((weak)) const uint8_t *vid_power_on(const uint8_t *t)
+{
+    for (int r = 0; r < 24; r++) vdp_ctrl16((uint16_t)(0x8000 | r << 8 | *t++));
+    vdp_ctrl(rd32(t)); t += 4;                            /* VRAM fill from 0, $FFFF bytes */
+    vdp_data(0);
+    return t;
+}
+__attribute__((weak)) const uint8_t *vid_power_on_clear(const uint8_t *t)
+{
+    vdp_ctrl(rd32(t)); t += 4;                            /* reg 1 = 4 (display off), reg 15 = 2 */
+    vdp_ctrl(rd32(t)); t += 4;                            /* CRAM */
+    for (int i = 0; i < 32; i++) vdp_data32(0);
+    vdp_ctrl(rd32(t)); t += 4;                            /* VSRAM */
+    for (int i = 0; i < 20; i++) vdp_data32(0);
+    return t;
+}
+__attribute__((weak)) void vid_all_red(void)
+{
+    vdp_ctrl16(SYM_VDPR_AUTOINC + 2);
+    vdp_ctrl16(SYM_VDPR_MODE1 + 4);
+    vdp_ctrl16(SYM_VDPR_BGCOL);
+    vdp_ctrl16(SYM_VDPR_MODE2 + 0x44);                    /* display on, no interrupt */
+    vdp_ctrl16(0xC000);                                   /* CRAM, colour 0 */
+    for (int i = 0; i < 64; i++) vdp_data(0xE);
+}

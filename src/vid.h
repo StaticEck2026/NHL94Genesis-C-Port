@@ -24,4 +24,7 @@ void vid_write32(uint16_t vram, uint32_t v);                    /* two words, as
 void vid_clear_vram(void);                                      /* all of VRAM 0 (the increment 2) */
 void vid_layout(int wide_map, uint16_t a, uint16_t b, uint16_t win, uint16_t sprites, uint16_t hscroll);   /* display on, the maps 64 (128 if wide_map) x 32, where each table is */
 void vid_border(int colour);                                    /* the backdrop colour's index */
+const uint8_t *vid_power_on(const uint8_t *t);                  /* SegaInit's: the 24 registers from t, then its VRAM fill -> past them */
+const uint8_t *vid_power_on_clear(const uint8_t *t);            /* SegaInit's: display off, CRAM and VSRAM cleared (t: its three commands) -> past them */
+void vid_all_red(void);                                         /* the checksum's failure screen */
 #endif
