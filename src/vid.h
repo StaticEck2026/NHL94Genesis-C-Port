@@ -14,4 +14,8 @@ void vid_palette_set(int i, uint16_t colour);                   /* colour RAM en
 uint16_t vid_palette_get(int i);
 void vid_palette_all(void);                                     /* all 64 of palfadenew, as CopyPaletteToCRAM */
 void vid_vscroll(int plane, uint16_t y);                        /* a plane's (A 0, B 1) whole-screen vertical scroll */
+void vid_mode(int wide);                                        /* 40 columns (1) or 32 (0): no interlace, no shadow */
+void vid_window(int x, int y);                                  /* the window plane's split (the chip's values; -1: x left as it is) */
+void vid_scroll_mode(int h, int v);                             /* h: 0 whole screen, 2 by cells, 3 by lines; v: 0 whole, 1 by columns */
+void vid_hscroll_table(uint16_t vram);                          /* where the horizontal scroll table is */
 #endif

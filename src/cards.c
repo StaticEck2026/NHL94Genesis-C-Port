@@ -6,6 +6,7 @@
 #include "symbols_gen.h"
 #include "hal.h"
 #include "cards_strings_gen.h"
+#include "vid.h"
 
 /* add one to a big-endian word kept as two bytes */
 static void bump(uint8_t *p) { wr16(p, (uint16_t)(rd16(p) + 1)); }
@@ -476,9 +477,9 @@ void PlayerCards(void)
     g.disflags |= HI(dfng);
     Vmaddr(g.VSPRITES);
     vdp_data32(0);
-    vdp_ctrl16(SYM_VDPR_MODE4 + 0x81);
+    vid_mode(1);
     g.maps[2].colshift = 6;
-    vdp_ctrl16(SYM_VDPR_HSCROLL);
+    vid_hscroll_table(0);
     Vmaddr(0);
     vdp_data32(0);
     g.disflags = saved;

@@ -45,6 +45,7 @@ static uint8_t *CopyTeamBlock(uint32_t map, uint16_t team, uint16_t vram, uint8_
 
 #include "attract_strings_gen.h"
 #include "data_strings_gen.h"
+#include "vid.h"
 
 #define PRINTZ(s) printz(s, sizeof s)
 
@@ -255,7 +256,7 @@ void view_rink_mode(void)
     if (!view_wide()) return;
     uint16_t saved = g.disflags;
     g.disflags |= HI(dfng);
-    vdp_ctrl16(SYM_VDPR_MODE4 + 0x81);
+    vid_mode(1);
     Vmaddr(g.VSCRLPM);
     vdp_data(VIEW_SHIFT);
     g.disflags = saved;
@@ -571,7 +572,7 @@ void PlayoffScreen(void)
     DecompressGraphicsPlain(ART(PlayoffSprite) + 8, c);
     g.clampcounter = 0x104;
     g.playoffspritey = 0xA0;
-    vdp_ctrl16(SYM_VDPR_WINY + 2);
+    vid_window(-1, 2);
     uint8_t *tree = g.potree;
     const uint8_t *a0 = rom_ptr(SYM_PlayoffTreeSetup + (int16_t)rd16(rom_ptr(SYM_PlayoffTreeSetup + (uint16_t)(g.gamelevel << 1))));
     for (int16_t n = *a0++; n >= 0; n--) {                /* the team blocks */

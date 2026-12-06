@@ -471,9 +471,7 @@ void setVram_0(void)
     vdp_ctrl16(SYM_VDPR_AUTOINC + 0x02);
     Vmaddr(0);
     for (int i = 0; i < 0x4000; i++) vdp_data32(0);
-    uint16_t mode4 = 0x8C00;                          /* 8 for shadow mode */
-    if (!(g.disflags & HI(df32c))) mode4 |= 0x81;
-    vdp_ctrl16(mode4);                                 /* 40 column mode, no interlace */
+    vid_mode(!(g.disflags & HI(df32c)));               /* 40 columns (or 32), no interlace, no shadow */
     vdp_ctrl16(SYM_VDPR_MODE1 + 0x04);
     vdp_ctrl16(SYM_VDPR_MODE2 + 0x64);
     vdp_ctrl16(g.maps[0].colshift == 6 ? 0x9001 : 0x9003);     /* playfield 64x32 or 128x32 */
@@ -482,10 +480,9 @@ void setVram_0(void)
     vdp_ctrl16((uint16_t)(0x8300 | ((g.maps[2].vram >> 8 >> 2) & 0x3E)));
     vdp_ctrl16((uint16_t)(0x8500 | (g.VSPRITES >> 8 >> 1)));
     vdp_ctrl16((uint16_t)(0x8D00 | (g.VSCRLPM >> 8 >> 2)));
-    vdp_ctrl16(SYM_VDPR_WINX);                         /* no window plane */
-    vdp_ctrl16(SYM_VDPR_WINY);
+    vid_window(0, 0);                                  /* no window plane */
     vdp_ctrl16(SYM_VDPR_BGCOL);                        /* colour 0 is the border */
-    vdp_ctrl16(SYM_VDPR_MODE3);                        /* whole-screen scroll */
+    vid_scroll_mode(0, 0);                             /* whole-screen scroll */
     vdp_ctrl(VSRAM_W);
     vdp_data32(0);
     g.disflags = saved;

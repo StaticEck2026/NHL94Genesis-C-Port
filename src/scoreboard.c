@@ -10,6 +10,7 @@
 #include "view.h"
 #include "scoreboard_tables_gen.h"
 #include "scoreboard_strings_gen.h"
+#include "vid.h"
 
 #define PFLAG(o, b) ((o)->pflags & (1 << (b)))
 
@@ -673,8 +674,7 @@ void StartHL2(struct Matchup *gs, int16_t game)
         p_turnoff();
         setupice_highlight();
         ClrHor();
-        vdp_ctrl16(SYM_VDPR_WINX);
-        vdp_ctrl16(SYM_VDPR_WINY);
+        vid_window(0, 0);
         DecompressGraphicsPlain(ART(RefsMap) + 8, g.ExtraChars);   /* the ref cam */
         g.Vpos = 0;
         g.Hpos = 0;

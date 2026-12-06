@@ -46,9 +46,8 @@ void TitleScreen(void)
     g.disflags |= HI(df32c);
     screen_layout();
     setVram(0);
-    vdp_ctrl16(SYM_VDPR_WINX);
-    vdp_ctrl16(SYM_VDPR_WINY + 0x17);
-    vdp_ctrl16(SYM_VDPR_MODE3 + 3);                       /* line hscroll */
+    vid_window(0, 0x17);
+    vid_scroll_mode(3, 0);                                /* line hscroll */
     g.Vscroll = 0;
     printz(str_TitleScreen_1, sizeof str_TitleScreen_1);
     eraser(0x80, 0x20, 0x7FF);

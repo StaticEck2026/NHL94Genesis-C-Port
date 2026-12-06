@@ -10,6 +10,7 @@
 #include "view.h"
 #include "hockey_tables_gen.h"
 #include "hockey_strings_gen.h"
+#include "vid.h"
 
 #define PFLAG(o, b) ((o)->pflags & (1 << (b)))
 
@@ -432,8 +433,7 @@ void Pausemode(void)
     } else {
         ClrHor();
     }
-    vdp_ctrl16(SYM_VDPR_WINX);
-    vdp_ctrl16(SYM_VDPR_WINY);
+    vid_window(0, 0);
     view_rink_mode();                                     /* (the wide view's 40 columns again) */
     g.disflags |= HI(dfclock);
     g.sflags &= (uint16_t)~HI(sfpz);
@@ -448,9 +448,8 @@ void Pausemode(void)
  * the horizontal rink, the crowd silenced, plane 3 erased. */
 void Pausemode_pall(void)
 {
-    if (view_wide()) vdp_ctrl16(SYM_VDPR_MODE4);         /* (the wide view: the window plane is 32 columns) */
-    vdp_ctrl16(SYM_VDPR_WINX);
-    vdp_ctrl16(SYM_VDPR_WINY + 0x1C);
+    if (view_wide()) vid_mode(0);                         /* (the wide view: the window plane is 32 columns) */
+    vid_window(0, 0x1C);
     SetHor();
     setvideo();
     KillCrowd();

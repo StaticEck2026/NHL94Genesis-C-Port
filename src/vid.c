@@ -74,3 +74,12 @@ __attribute__((weak)) void vid_vscroll(int plane, uint16_t y)
     vdp_ctrl(VSRAM_W + ((uint32_t)(2 * plane) << 16));
     vdp_data(y);
 }
+
+__attribute__((weak)) void vid_mode(int wide) { vdp_ctrl16((uint16_t)(SYM_VDPR_MODE4 + (wide ? 0x81 : 0))); }
+__attribute__((weak)) void vid_window(int x, int y)
+{
+    if (x >= 0) vdp_ctrl16((uint16_t)(SYM_VDPR_WINX + x));
+    vdp_ctrl16((uint16_t)(SYM_VDPR_WINY + y));
+}
+__attribute__((weak)) void vid_scroll_mode(int h, int v) { vdp_ctrl16((uint16_t)(SYM_VDPR_MODE3 + (v << 2 | h))); }
+__attribute__((weak)) void vid_hscroll_table(uint16_t vram) { vdp_ctrl16((uint16_t)(SYM_VDPR_HSCROLL | vram >> 10)); }

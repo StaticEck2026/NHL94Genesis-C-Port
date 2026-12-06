@@ -1234,9 +1234,9 @@ uint16_t SetupScreen(uint16_t row, uint16_t rows)
     g.disflags |= HI(dfng);
     Vmaddr(g.VSPRITES);
     vdp_data32(0);
-    vdp_ctrl16(SYM_VDPR_MODE4 + 0x81);
+    vid_mode(1);
     g.maps[2].colshift = 6;
-    vdp_ctrl16(SYM_VDPR_HSCROLL);
+    vid_hscroll_table(0);
     Vmaddr(0);
     vdp_data32(0);
     g.disflags = saved;
@@ -1276,8 +1276,8 @@ void ReloadRinkGraphics(void)
     g.disflags |= HI(dfng);
     Vmaddr(g.VSCRLPM);
     vdp_data32(0);
-    vdp_ctrl16((uint16_t)(0x8D00 | (g.VSCRLPM >> 8 >> 2)));
-    vdp_ctrl16(SYM_VDPR_MODE4);
+    vid_hscroll_table(g.VSCRLPM);
+    vid_mode(0);
     g.maps[2].colshift = 5;
     g.disflags = saved;
     g.disflags |= HI(df32c);
