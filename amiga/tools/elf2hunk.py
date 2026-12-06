@@ -60,9 +60,13 @@ def main(src, dst):
             if t == R_68K_32:
                 (v,) = struct.unpack_from('>I', data[h], off)
                 th = hunk_of(v)
-                if th is None:
-                    fail('%s+$%X: $%08X points into no section' % (target.name, off, v))
-                struct.pack_into('>I', data[h], off, v - base[th])
+                if th is None:               # (symbol + addend outside it, e.g. &a[i - k] folded by the compiler: the symbol's hunk)
+                    sym = elf.get_section(rs['sh_link']).get_symbol(r['r_info_sym'])
+                    sec = elf.get_section(sym['st_shndx']).name if isinstance(sym['st_shndx'], int) else None
+                    th = index.get(sec)
+                    if th is None:
+                        fail('%s+$%X: $%08X points into no section' % (target.name, off, v))
+                struct.pack_into('>I', data[h], off, (v - base[th]) & 0xFFFFFFFF)
                 relocs[h].setdefault(th, []).append(off)
             elif t in (R_68K_PC32, R_68K_PC16, R_68K_PC8):
                 pass                         # (resolved by the linker; checked below)

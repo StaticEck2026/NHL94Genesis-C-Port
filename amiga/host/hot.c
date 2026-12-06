@@ -19,12 +19,12 @@
 #include "hal.h"
 #include "mem.h"
 #include "cart.h"
+#include "vid.h"
 
 void remap(uint32_t src, uint32_t table, uint16_t words, uint16_t vram)
 {
     uint16_t saved = g.disflags;
     g.disflags |= HI(dfng);
-    Vmaddr(vram);
     uint8_t nib[16], map[256];
     for (int n = 0; n < 16; n++) {                        /* nibble n: the table's byte n / 2, its high half when n is even */
         uint8_t c = m8(table + (uint32_t)(n >> 1));
@@ -37,11 +37,14 @@ void remap(uint32_t src, uint32_t table, uint16_t words, uint16_t vram)
         p = rom_ptr(x);
         if (2 * count > rom_contig(x)) p = 0;             /* (the run in one buffer: amiga/tools/mem_be.py's segments) */
     } else if (x >= 0xE00000 && 2 * count <= 0x10000 - (x & 0xFFFF)) p = (const uint8_t *)&g + (x & 0xFFFF);
-    if (p) {
-        do { vdp_data((uint16_t)(map[p[0]] << 8 | map[p[1]])); p += 2; } while (--count);
-    } else {                                              /* (across the end of the cartridge or of RAM: by address) */
-        do { vdp_data((uint16_t)(map[m8(src)] << 8 | map[m8(src + 1)])); src += 2; } while (--count);
-    }
+    static uint16_t buf[256];                             /* (to the display in runs: vid_write) */
+    uint16_t n = 0, at = vram;
+    do {
+        if (p) { buf[n++] = (uint16_t)(map[p[0]] << 8 | map[p[1]]); p += 2; }
+        else { buf[n++] = (uint16_t)(map[m8(src)] << 8 | map[m8(src + 1)]); src += 2; }   /* (across the end of the cartridge or of RAM: by address) */
+        if (n == 256) { vid_write(at, buf, n); at = (uint16_t)(at + 2 * n); n = 0; }
+    } while (--count);
+    if (n) vid_write(at, buf, n);
     g.disflags = saved;
 }
 

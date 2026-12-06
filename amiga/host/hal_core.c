@@ -48,62 +48,6 @@ void core_power_on(int pal)
 
 int core_vdp_width(void) { return (core.reg[12] & 0x81) ? 320 : 256; }
 
-/* wmode after anything it depends on changed: 1 while a data word is a plain VRAM write the fast paths
- * can take (the code says VRAM write, no fill waits, no command is half-written, and the address and
- * the auto-increment are both even, so the address stays even). A data word goes into the FIFO's
- * history, a ring of 256 (the entry a read takes its undriven bits from is the oldest of the last four) */
-static inline void wmode_sync(void)
-{
-    core.wmode = ((core.code & 0x0F) == 0x01 && !core.fill && !core.pending && !((core.addr | core.reg[15]) & 1)) ? 1 : 0;
-}
-static inline void hist_word(uint16_t w) { core.hist[core.hpos++] = w; }
-#define FIFO_NEXT (core.hist[(uint8_t)(core.hpos - 4)])
-
-static void bus_write(uint16_t w)
-{
-    struct core *c = &core;
-    hist_word(w);
-    switch (c->code & 0x0F) {
-    case 0x01:                                            /* VRAM: an odd address swaps the bytes */
-        if (!(c->addr & 1)) {
-            plat_vram_word(c->addr, w);
-        } else {
-            uint16_t a = c->addr & 0xFFFE;
-            plat_vram_byte(a, (uint8_t)w);
-            plat_vram_byte((uint16_t)(a + 1), (uint8_t)(w >> 8));
-        }
-        break;
-    case 0x03: {                                          /* CRAM: 64 words of 9 bits */
-        int i = (c->addr >> 1) & 0x3F;
-        c->cram[i] = w & 0x0EEE;
-        plat_cram(i, c->cram[i]);
-        break;
-    }
-    case 0x05:                                            /* VSRAM: 40 words of 11 bits */
-        if ((c->addr & 0x7E) < 0x50) {
-            int i = (c->addr & 0x7E) >> 1;
-            c->vsram[i] = w & 0x07FF;
-            plat_vsram(i, c->vsram[i]);
-        }
-        break;
-    }
-    c->addr = (uint16_t)(c->addr + c->reg[15]);
-}
-
-static uint32_t dma_length(void)
-{
-    uint32_t n = (uint32_t)(core.reg[20] << 8 | core.reg[19]);
-    return n ? n : 0x10000;
-}
-
-static void dma_end(void)
-{
-    uint16_t end = (uint16_t)(core.reg[21] + (core.reg[22] << 8) + core.reg[19] + (core.reg[20] << 8));
-    core.reg[21] = (uint8_t)end;
-    core.reg[22] = (uint8_t)(end >> 8);
-    core.reg[19] = core.reg[20] = 0;
-}
-
 /* the bytes at a 68000 address as one run the DMA can copy in a block: the cartridge's (as stored), or
  * work RAM's where the machine is big-endian (struct g at the 68000's offsets, src/ram.c); NULL
  * elsewhere (a little-endian host's RAM, art past the cartridge), which goes word by word */
@@ -117,9 +61,6 @@ static const uint8_t *dma_source(uint32_t a, uint32_t *bytes_left)
     return 0;
 }
 
-/* a DMA from the 68000's memory: the words the game names, cartridge or work RAM. VRAM targets with an
- * auto-increment of 2 at an even address go to the display backend as blocks (plat_vram_block); the
- * rest word by word, as the VDP takes them */
 /* the game's notes of its sprite table's art (src/hal.h hal_sprite_art), handed to the display when
  * the table is sent (a DMA into the sprite table's place) */
 static uint32_t art_tiles[80];
@@ -139,264 +80,171 @@ int hal_trace_dma;
 #define TRACE_DMA(on) ((void)0)
 #endif
 
-static void dma_68k(void)
+/* ---- src/vid.h: the display's operations (stage N1b, amiga/notes/native_plan.md) ----------------------
+ * Each goes straight to the display (plat_*): no command latch, no FIFO, no transfer through ports. What the
+ * display reads of the settings (the maps' places, mode, window, scroll mode: kept as the register values
+ * the display backend takes) is kept as the operation leaves it, with the colours and the vertical scroll
+ * the fades read back. */
+static inline void reg_put(int r, uint8_t v) { core.reg[r] = v; plat_reg(r, v); core.inc = core.reg[15]; }
+
+static void vram_word(uint16_t a, uint16_t w)           /* a word as the chip stores it: an odd address swaps the bytes */
 {
+    if (!(a & 1)) { plat_vram_word(a, w); return; }
+    a &= 0xFFFE;
+    plat_vram_byte(a, (uint8_t)w);
+    plat_vram_byte((uint16_t)(a + 1), (uint8_t)(w >> 8));
+}
+
+void vid_upload(uint32_t src, uint16_t words, uint16_t vram)
+{
+    TRACE_CALLER();
     TRACE_DMA(1);
-    uint32_t n = dma_length();
-    uint32_t bank = (uint32_t)(core.reg[23] & 0x7F) << 17;
-    uint32_t src = (uint32_t)(core.reg[22] << 8 | core.reg[21]) << 1;
+    uint32_t s = src >> 1, n = words ? words : 0x10000u;
+    uint32_t bank = (s >> 16 & 0x7F) << 17, a = (s & 0xFFFF) << 1;
+    uint16_t addr = vram;
     core.dmas++;
-    if ((core.code & 0x0F) == 0x01) {                     /* (into the sprite table's place: its art notes go with it) */
-        uint32_t sat = (uint32_t)(core.reg[5] & 0x7F) << 9, a = core.addr;
-        if (a < sat + 640 && a + 2 * n > sat) plat_sprite_art(art_tiles, art_tw);
-    }
+    uint32_t sat = (uint32_t)(core.reg[5] & 0x7F) << 9;
+    if (addr < sat + 640 && addr + 2 * n > sat) plat_sprite_art(art_tiles, art_tw);   /* (into the sprite table's place: its art notes go with it) */
     while (n) {
         uint32_t avail = 0;
-        const uint8_t *p = ((core.code & 0x0F) == 0x01 && core.reg[15] == 2 && !(core.addr & 1)) ? dma_source(bank | src, &avail) : 0;
+        const uint8_t *p = !(addr & 1) ? dma_source(bank | a, &avail) : 0;
         if (p) {
-            uint32_t words = n;
-            if (words > (0x20000 - src) / 2) words = (0x20000 - src) / 2;          /* (the source wraps in its bank) */
-            if (words > avail / 2) words = avail / 2;
-            if (words > (0x10000u - core.addr) / 2) words = (0x10000u - core.addr) / 2;   /* (VRAM wraps) */
-            if (words) {
-                uint32_t from = (bank | src) & 0xFFFFFF;
-                plat_vram_block(core.addr, p, words, from < ROM_SIZE ? from : ~0u);
-                for (uint32_t k = words > 4 ? words - 4 : 0; k < words; k++)            /* (the FIFO's last words) */
-                    hist_word((uint16_t)(p[2 * k] << 8 | p[2 * k + 1]));
-                core.addr = (uint16_t)(core.addr + 2 * words);
-                src = (src + 2 * words) & 0x1FFFF;
-                n -= words;
+            uint32_t w = n;
+            if (w > (0x20000 - a) / 2) w = (0x20000 - a) / 2;          /* (the source wraps in its bank) */
+            if (w > avail / 2) w = avail / 2;
+            if (w > (0x10000u - addr) / 2) w = (0x10000u - addr) / 2;   /* (VRAM wraps) */
+            if (w) {
+                uint32_t from = (bank | a) & 0xFFFFFF;
+                plat_vram_block(addr, p, w, from < ROM_SIZE ? from : ~0u);
+                addr = (uint16_t)(addr + 2 * w);
+                a = (a + 2 * w) & 0x1FFFF;
+                n -= w;
                 core.dma_blocks++;
                 continue;
             }
         }
-        uint16_t w = (uint16_t)(m8(bank | src) << 8 | m8(bank | (src + 1)));
-        src = (src + 2) & 0x1FFFF;
-        bus_write(w);
+        vram_word(addr, (uint16_t)(m8(bank | a) << 8 | m8(bank | (a + 1))));
+        a = (a + 2) & 0x1FFFF;
+        addr = (uint16_t)(addr + 2);
         n--;
     }
-    dma_end();
     TRACE_DMA(0);
+    uint16_t end = (uint16_t)(s + words);                 /* (the registers as the chip's transfer leaves them) */
+    core.reg[19] = core.reg[20] = 0;
+    core.reg[21] = (uint8_t)end; core.reg[22] = (uint8_t)(end >> 8); core.reg[23] = (uint8_t)((s >> 16) & 0x7F);
+    reg_put(15, 2);
+    reg_put(1, 0x64);
+    if ((int32_t)src < 0) vram_word(vram, m16(src));      /* (from RAM: the first word again, as the game does) */
 }
 
-static void dma_copy(void)
-{
-    if (!(core.code & 0x10)) return;
-    uint32_t n = dma_length();
-    uint16_t src = (uint16_t)(core.reg[22] << 8 | core.reg[21]);
-    core.copies++;
-    plat_vram_copy(core.addr, src, n, core.reg[15]);      /* one request: byte k goes from (src + k) ^ 1 to (addr + k * reg15) ^ 1 */
-    core.addr = (uint16_t)(core.addr + n * core.reg[15]);
-    dma_end();
-}
-
-static void dma_fill(uint16_t w)
-{
-    uint32_t n = dma_length();
-    core.fills++;
-    if ((core.code & 0x0F) == 0x01) {                     /* one request: byte k goes to (addr + k * reg15) ^ 1 */
-        plat_vram_fill(core.addr, (uint8_t)(w >> 8), n, core.reg[15]);
-        core.addr = (uint16_t)(core.addr + n * core.reg[15]);
-    }
-    dma_end();
-}
-
-static void ctrl16(uint16_t w)
-{
-    if (!core.pending) {
-        core.addr = (uint16_t)(core.addr_hi | (w & 0x3FFF));
-        core.code = (uint8_t)((core.code & 0x3C) | (w >> 14));
-        if ((w & 0xC000) == 0x8000) {
-            int r = (w >> 8) & 0x1F;
-            if (r < 24) { core.reg[r] = (uint8_t)w; plat_reg(r, (uint8_t)w); }
-            core.inc = core.reg[15];
-        } else {
-            core.pending = (core.reg[1] & 4) ? 1 : 0;
-        }
-        wmode_sync();
-        return;
-    }
-    core.pending = 0;
-    core.addr_hi = (uint16_t)((w & 3) << 14);
-    core.addr = (uint16_t)(core.addr_hi | (core.addr & 0x3FFF));
-    core.code = (uint8_t)((core.code & 0x03) | ((w >> 2) & 0x3C));
-    if ((core.code & 0x20) && (core.reg[1] & 0x10)) {
-        switch (core.reg[23] >> 6) {
-        case 2: core.fill = 1; break;
-        case 3: dma_copy(); break;
-        default: dma_68k(); break;
-        }
-    }
-    wmode_sync();
-}
-
-__attribute__((noinline)) static void data16(uint16_t w)
-{
-    core.pending = 0;
-    bus_write(w);
-    if (core.fill) {
-        core.fill = 0;
-        dma_fill(w);
-    }
-    wmode_sync();
-}
-
-void vdp_ctrl16(uint16_t v) { TRACE_CALLER(); ctrl16(v); }
-
-/* src/vid.h: the game's uploads as whole operations (stage N1, amiga/notes/native_plan.md), not through the
- * command port: the registers and the transfer the port's sequence would have left (the same requests to
- * the display, in the same order, and the same state for the parts of the game still on the port) */
-static inline void set_reg(int r, uint8_t v) { core.reg[r] = v; plat_reg(r, v); core.inc = core.reg[15]; }
-void vid_upload(uint32_t src, uint16_t words, uint16_t vram)
-{
-    TRACE_CALLER();
-    struct core *c = &core;
-    uint32_t s = src >> 1;
-    set_reg(1, 0x54); set_reg(15, 2);
-    set_reg(19, (uint8_t)words); set_reg(20, (uint8_t)(words >> 8));
-    set_reg(21, (uint8_t)s); set_reg(22, (uint8_t)(s >> 8)); set_reg(23, (uint8_t)((s >> 16) & 0x7F));
-    c->pending = 0;
-    c->addr_hi = (uint16_t)((vram >> 14) << 14);
-    c->addr = vram;
-    c->code = 0x21;
-    dma_68k();
-    set_reg(1, 0x64);
-    wmode_sync();
-    if ((int32_t)src < 0) {                               /* (from RAM: the first word again, as the game does) */
-        c->addr = vram;
-        c->code = 0x01;
-        wmode_sync();
-        vdp_data(m16(src));
-    }
-}
 void vid_copy(uint16_t words, uint16_t dst, uint16_t src)
 {
     TRACE_CALLER();
-    struct core *c = &core;
-    set_reg(1, 0x54); set_reg(15, 1);
-    set_reg(19, (uint8_t)words); set_reg(20, (uint8_t)(words >> 8));
-    set_reg(21, (uint8_t)src); set_reg(22, (uint8_t)(src >> 8)); set_reg(23, 0xC0);
-    c->pending = 0;
-    c->addr_hi = (uint16_t)((dst >> 14) << 14);
-    c->addr = dst;
-    c->code = 0x30;
-    dma_copy();
-    set_reg(1, 0x64); set_reg(15, 2);
-    wmode_sync();
+    uint32_t n = words ? words : 0x10000u;
+    core.copies++;
+    plat_vram_copy(dst, src, n, 1);                       /* byte k from (src + k) ^ 1 to (dst + k) ^ 1 */
+    uint16_t end = (uint16_t)(src + words);
+    core.reg[19] = core.reg[20] = 0;
+    core.reg[21] = (uint8_t)end; core.reg[22] = (uint8_t)(end >> 8); core.reg[23] = 0xC0;
+    reg_put(1, 0x64);
+    reg_put(15, 2);
 }
 
-void vid_vscroll(int plane, uint16_t y)
+/* words to VRAM from a, a step of the auto-increment each (2 nearly always) */
+static uint16_t put_words(uint16_t a, const uint16_t *w, uint32_t n, int same)
+{
+    uint16_t inc = core.inc;
+    for (uint32_t k = 0; k < n; k++, a = (uint16_t)(a + inc)) vram_word(a, same ? w[0] : w[k]);
+    return a;
+}
+void vid_write(uint16_t vram, const uint16_t *w, uint16_t n) { TRACE_CALLER(); put_words(vram, w, n, 0); }
+void vid_write_fill(uint16_t vram, uint32_t n, uint16_t w) { TRACE_CALLER(); put_words(vram, &w, n, 1); }
+void vid_fill(uint16_t vram, uint16_t pairs, uint32_t pair)
 {
     TRACE_CALLER();
-    struct core *c = &core;
-    c->pending = 0;
-    c->addr_hi = 0;
-    c->addr = (uint16_t)(2 * plane);
-    c->code = 0x05;
-    wmode_sync();
-    data16(y);
+    uint16_t two[2] = { (uint16_t)(pair >> 16), (uint16_t)pair };
+    while (pairs--) vram = put_words(vram, two, 2, 0);
 }
-
-/* a command as one long (move.l to the control port), the usual way the game sets an address: both
- * halves at once when no command is half-written, the first half is not a register write, and the VDP
- * is in mode 5; otherwise word by word, as the port takes them */
-void vdp_ctrl(uint32_t v)
+void vid_write32(uint16_t vram, uint32_t v)
 {
     TRACE_CALLER();
-    struct core *c = &core;
-    if (!c->pending && (c->reg[1] & 4) && (v & 0xC00000F0u) == 0x40000000u) {   /* "write VRAM from here", no DMA: most of them */
-        uint16_t hi = (uint16_t)((v & 3) << 14), a = (uint16_t)(hi | ((v >> 16) & 0x3FFF));
-        c->addr_hi = hi;
-        c->addr = a;
-        c->code = 0x01;
-        c->wmode = (!c->fill && !((a | c->inc) & 1)) ? 1 : 0;
-        return;
-    }
-    if (!c->pending && (v & 0xC0000000u) != 0x80000000u && (c->reg[1] & 4)) {
-        c->addr_hi = (uint16_t)((v & 3) << 14);
-        c->addr = (uint16_t)(c->addr_hi | ((v >> 16) & 0x3FFF));
-        c->code = (uint8_t)((v >> 30) | ((v >> 2) & 0x3C));
-        if ((c->code & 0x20) && (c->reg[1] & 0x10)) {
-            switch (c->reg[23] >> 6) {
-            case 2: c->fill = 1; break;
-            case 3: dma_copy(); break;
-            default: dma_68k(); break;
-            }
-        }
-        wmode_sync();
-        return;
-    }
-    ctrl16((uint16_t)(v >> 16));
-    ctrl16((uint16_t)v);
+    uint16_t inc = core.inc;
+    if (!((vram | inc) & 1) && inc == 2) { plat_vram_long(vram, v); return; }
+    vram_word(vram, (uint16_t)(v >> 16));
+    vram_word((uint16_t)(vram + inc), (uint16_t)v);
+}
+void vid_clear_vram(void)
+{
+    TRACE_CALLER();
+    reg_put(15, 2);
+    for (uint32_t a = 0; a < 0x10000; a += 4) plat_vram_long((uint16_t)a, 0);
 }
 
-/* a data word: straight to the display backend when it is a plain VRAM write at an even address
- * (name-table cells, tile words, the clears: wmode 1), otherwise the general path. Always inlined into
- * the game's loops by the Amiga build's link-time optimisation: left to itself the compiler puts the
- * fast path out of line in the largest ones (the VRAM clear, the tile loads) */
-__attribute__((always_inline)) inline void vdp_data(uint16_t v)
+void vid_palette_set(int i, uint16_t colour) { i &= 0x3F; core.cram[i] = colour & 0x0EEE; plat_cram(i, core.cram[i]); }
+uint16_t vid_palette_get(int i) { return core.cram[i & 0x3F]; }
+void vid_palette_all(void) { for (int i = 0; i < 0x40; i++) vid_palette_set(i, g.palfadenew[i]); }
+void vid_vscroll(int plane, uint16_t y) { TRACE_CALLER(); core.vsram[plane & 1] = y & 0x07FF; plat_vsram(plane & 1, core.vsram[plane & 1]); }
+
+void vid_mode(int wide) { reg_put(12, wide ? 0x81 : 0); }
+void vid_window(int x, int y) { if (x >= 0) reg_put(17, (uint8_t)x); reg_put(18, (uint8_t)y); }
+void vid_scroll_mode(int h, int v) { reg_put(11, (uint8_t)(v << 2 | h)); }
+void vid_hscroll_table(uint16_t vram) { reg_put(13, (uint8_t)(vram >> 10)); }
+void vid_border(int colour) { reg_put(7, (uint8_t)colour); }
+/* the cartridge's power-on (SegaInit) and its checksum's failure screen, as the chip would take them */
+static void regs_end_transfer(void)                       /* (a transfer's end: its length to the source) */
 {
-    struct core *c = &core;
-    if (c->wmode == 1) {
-        uint16_t a = c->addr;
-        c->hist[c->hpos++] = v;
-        c->addr = (uint16_t)(a + c->inc);
-        plat_vram_word(a, v);
-        return;
-    }
-    data16(v);
+    uint16_t end = (uint16_t)(core.reg[21] + (core.reg[22] << 8) + core.reg[19] + (core.reg[20] << 8));
+    core.reg[21] = (uint8_t)end; core.reg[22] = (uint8_t)(end >> 8);
+    core.reg[19] = core.reg[20] = 0;
+}
+__attribute__((noinline)) const uint8_t *vid_power_on(const uint8_t *t)
+{
+    for (int r = 0; r < 24; r++) reg_put(r, *t++);
+    uint32_t cmd = rd32(t); t += 4;                       /* a VRAM fill: its first word, then the rest by the fill */
+    uint16_t a = (uint16_t)((cmd >> 16 & 0x3FFF) | (cmd & 3) << 14);
+    uint32_t n = (uint32_t)(core.reg[20] << 8 | core.reg[19]);
+    vram_word(a, 0);
+    a = (uint16_t)(a + core.inc);
+    if ((cmd & 0x80) && (core.reg[1] & 0x10) && (core.reg[23] >> 6) == 2) { plat_vram_fill(a, 0, n ? n : 0x10000, core.reg[15]); regs_end_transfer(); }
+    return t;
+}
+__attribute__((noinline)) const uint8_t *vid_power_on_clear(const uint8_t *t)
+{
+    uint32_t cmd = rd32(t); t += 4;                       /* two register writes */
+    for (int h = 16; h >= 0; h -= 16) { uint16_t w = (uint16_t)(cmd >> h); if ((w & 0xC000) == 0x8000 && ((w >> 8) & 0x1F) < 24) reg_put((w >> 8) & 0x1F, (uint8_t)w); }
+    t += 8;                                               /* (CRAM, then VSRAM: all 0) */
+    for (int i = 0; i < 64; i++) vid_palette_set(i, 0);
+    for (int i = 0; i < 40; i++) { core.vsram[i] = 0; plat_vsram(i, 0); }
+    return t;
+}
+__attribute__((noinline)) void vid_all_red(void)
+{
+    reg_put(15, 2); reg_put(0, 4); reg_put(7, 0); reg_put(1, 0x44);
+    for (int i = 0; i < 64; i++) vid_palette_set(i, 0x0E);
 }
 
-__attribute__((always_inline)) inline void vdp_data32(uint32_t v)
+void vid_layout(int wide_map, uint16_t a, uint16_t b, uint16_t win, uint16_t sprites, uint16_t hscroll)
 {
-    struct core *c = &core;
-    if (c->wmode == 1) {
-        uint16_t a = c->addr;
-        c->hist[c->hpos++] = (uint16_t)(v >> 16);
-        c->hist[c->hpos++] = (uint16_t)v;
-        c->addr = (uint16_t)(a + 2 * c->inc);
-        if (c->inc == 2) {
-            plat_vram_long(a, v);
-        } else {
-            plat_vram_word(a, (uint16_t)(v >> 16));
-            plat_vram_word((uint16_t)(a + c->inc), (uint16_t)v);
-        }
-        return;
-    }
-    data16((uint16_t)(v >> 16));
-    data16((uint16_t)v);
+    reg_put(0, 0x04);
+    reg_put(1, 0x64);
+    reg_put(16, wide_map ? 3 : 1);
+    reg_put(2, (uint8_t)((a >> 10) & 0x38));
+    reg_put(4, (uint8_t)(b >> 13));
+    reg_put(3, (uint8_t)((win >> 10) & 0x3E));
+    reg_put(5, (uint8_t)(sprites >> 9));
+    reg_put(13, (uint8_t)(hscroll >> 10));
 }
 
-uint16_t vdp_read(void)
-{
-    uint16_t w = 0;
-    core.pending = 0;
-    switch (core.code & 0x1F) {
-    case 0x00: {
-        uint16_t a = core.addr & 0xFFFE;
-        w = (uint16_t)(plat_vram_read(a) << 8 | plat_vram_read((uint16_t)(a + 1)));
-        core.vram_reads++;
-        break;
-    }
-    case 0x04: {
-        int i = core.addr & 0x7E;
-        if (i >= 0x50) i = 0;
-        w = (uint16_t)((core.vsram[i >> 1] & 0x07FF) | (FIFO_NEXT & ~0x07FF));
-        break;
-    }
-    case 0x08:
-        w = (uint16_t)(core.cram[(core.addr >> 1) & 0x3F] | (FIFO_NEXT & ~0x0EEE));
-        break;
-    }
-    core.addr = (uint16_t)(core.addr + core.reg[15]);
-    wmode_sync();
-    return w;
-}
+/* the chip's ports: nothing in the game uses them now (every display request is a src/vid.h operation);
+ * kept for hal.h, counted, and ignored */
+void vdp_ctrl16(uint16_t v) { (void)v; core.port_uses++; }
+void vdp_ctrl(uint32_t v) { (void)v; core.port_uses++; }
+void vdp_data(uint16_t v) { (void)v; core.port_uses++; }
+void vdp_data32(uint32_t v) { (void)v; core.port_uses++; }
+uint16_t vdp_read(void) { core.port_uses++; return 0; }
 
 uint16_t vdp_status(void)
 {
-    core.pending = 0;
-    wmode_sync();
     uint16_t s = (uint16_t)(0x3400 | 0x0200 | core.pal);
     if (core.vblank || !(core.reg[1] & 0x40)) s |= 0x0008;
     return s;
