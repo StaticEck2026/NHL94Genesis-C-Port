@@ -269,6 +269,12 @@ void sound_psg(uint8_t v)
 static int owner[SOUND_VOICES];                           /* what each voice plays: 1-7 FM channel + 1, 10-13 PSG, 20 PCM, 0 nothing */
 static const int8_t order[] = { 0, 1, 3, 4, 5, 6, 7 };     /* the voices to take, Paula's own channels first (2 plays the mix) */
 #define NORDER ((int)sizeof order)
+/* the sides (Paula's 0 and 3 are left, 1 and 2 right; the mix is on 2): each FM channel and PSG channel
+ * has a side of its own, taken first while a channel there is free, so an instrument does not move
+ * from ear to ear between notes */
+static const int8_t side_of[SOUND_VOICES] = { 0, 1, 1, 0, 1, 1, 1, 1 };
+static const int8_t fm_side[7] = { 0, 1, 0, 0, 1, 0, 1 }, psg_side[4] = { 1, 0, 1, 0 };
+static int free_score(int i, int side) { return i < 4 ? -60 + (side_of[i] != side) : -40; }   /* (Paula's own channels before the mix, which costs time) */
 
 static int fm_level(const struct fm *c) { int a = c->att + c->env; return a > 127 ? 0 : fm_vol[a]; }
 
@@ -309,8 +315,8 @@ void sound_frame(void)
             for (int j = 0; j < NORDER; j++) {
                 int i = order[j];
                 if (owner[i] == 20) continue;
-                int lvl = !owner[i] ? -1 : owner[i] <= 7 ? fm_level(&fm[owner[i] - 1]) : 30;
-                if (owner[i] == e + 1) lvl = i < 4 ? -2 : -1;   /* (its own mix voice no better than a free channel: back on Paula's own at a key on, where the wave starts again anyway) */
+                int lvl = !owner[i] ? free_score(i, fm_side[e]) : owner[i] <= 7 ? fm_level(&fm[owner[i] - 1]) : 30;
+                if (owner[i] == e + 1) lvl = i < 4 ? -100 : -40;   /* (its own mix voice no better than a free one: back on Paula's own at a key on, where the wave starts again anyway) */
                 if (lvl < best) { best = lvl; v = i; }
             }
             if (v < 0) continue;
@@ -344,7 +350,8 @@ void sound_frame(void)
         int v = psg.voice[ch];
         if (!audible) { if (v >= 0) { owner[v] = 0; paula[v].vol = 0; psg.voice[ch] = -1; } continue; }
         if (v < 0) {
-            for (int j = 0; j < NORDER && v < 0; j++) if (!owner[order[j]]) v = order[j];
+            int best = 0;
+            for (int j = 0; j < NORDER; j++) if (!owner[order[j]] && free_score(order[j], psg_side[ch]) < best) { best = free_score(order[j], psg_side[ch]); v = order[j]; }
             if (v < 0) continue;
             owner[v] = 10 + ch;
             psg.voice[ch] = v;
