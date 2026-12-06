@@ -188,10 +188,42 @@ void plat_vsram(int i, uint16_t v) { intent_vsram(i, v); disp_vsram(i, v); }
 static int lit_before;                                 /* palette entries not black when this frame began */
 static int saw_blank;                                  /* this frame: the display was switched off at some point */
 void plat_reg(int r, uint8_t v) { intent_reg(r, v); disp_reg(r, v); if (r == 1 && !(v & 0x40)) saw_blank = 1; }
-void plat_sound_command(const uint8_t *z) { sndcmd_command(z); }
-void plat_sound_reset(int running) { sndcmd_reset(running); }
-void plat_sound_restart(const uint8_t *z) { sndcmd_restart(z); }
-void plat_psg(uint8_t v) { sndcmd_psg(v); }
+/* HALCHECK_VOICES: how many voices the game's sound wants at once (FM keys on, the PSG's audible
+ * channels, PCM), a histogram by pass, for sharing Paula's four channels (native_plan.md N4) */
+static int vo_fm[7], vo_psg_att[4] = { 15, 15, 15, 15 }, vo_psg_latch, vo_pcm, vo_on;
+static long vo_hist[16][16];                              /* [FM keys on][FM + PSG + PCM] */
+void plat_sound_command(const uint8_t *z)
+{
+    sndcmd_command(z);
+    for (int e = 0; e < 7; e++) { if (z[0x02] >> e & 1) vo_fm[e] = 0; if (z[0x03] >> e & 1) vo_fm[e] = 1; }
+    if (z[0x03] & 0x40) vo_pcm = 0;
+}
+void plat_sound_reset(int running) { sndcmd_reset(running); if (!running) vo_pcm = 0; }
+void plat_sound_restart(const uint8_t *z) { sndcmd_restart(z); vo_pcm = 1; }
+void plat_psg(uint8_t v)
+{
+    sndcmd_psg(v);
+    if (v & 0x80) { vo_psg_latch = (v >> 4) & 7; if (vo_psg_latch & 1) vo_psg_att[vo_psg_latch >> 1] = v & 15; }
+}
+static void voices_pass(void)
+{
+    if (!vo_on) return;
+    int f = 0, p = 0;
+    for (int e = 0; e < 7; e++) f += vo_fm[e];
+    for (int c = 0; c < 4; c++) p += vo_psg_att[c] < 15;
+    if (vo_pcm && core.z80[0x8E] == 0) vo_pcm = 0;
+    vo_hist[f][f + p + vo_pcm]++;
+}
+static void voices_print(void)
+{
+    long tot = 0, over = 0, all[16] = { 0 };
+    for (int f = 0; f < 16; f++) for (int t = 0; t < 16; t++) { tot += vo_hist[f][t]; all[t] += vo_hist[f][t]; if (t > 4) over += vo_hist[f][t]; }
+    printf("voices: passes %ld; by voices wanted (FM + PSG + PCM):", tot);
+    for (int t = 0; t < 16; t++) if (all[t]) printf(" %d:%ld", t, all[t]);
+    printf("; FM keys on:");
+    for (int f = 0; f < 16; f++) { long n = 0; for (int t = 0; t < 16; t++) n += vo_hist[f][t]; if (n) printf(" %d:%ld", f, n); }
+    printf("; more than 4: %ld (%.1f%%)\n", over, tot ? 100.0 * over / tot : 0.0);
+}
 
 /* the script: "FRAME:BUTTON+BUTTON,..." held from that frame (native/main.c read_script) */
 static struct { long frame; uint16_t b; } *script;
@@ -401,6 +433,7 @@ static jmp_buf done;
 static int skipped;
 void plat_frame_done(long frame)
 {
+    voices_pass();
     vt_frame = frame + 1;
 #ifdef ROM_SEGMENTED
     segs_drop();                                          /* (HALCHECK_SEGS_DROP: the segments let go at each frame) */
@@ -605,6 +638,7 @@ int main(int argc, char **argv_in)
     volatile int nargs = argc;
     const char *volatile audiopath = NULL;
     if (getenv("HALCHECK_VTRACE") && sscanf(getenv("HALCHECK_VTRACE"), "%ld,%ld", &vt_from, &vt_to) == 2) atexit(vtrace_print);
+    if (getenv("HALCHECK_VOICES")) { vo_on = 1; atexit(voices_print); }
     while (nargs > 2 && (!strcmp(argv[1], "-o") || !strcmp(argv[1], "-i") || !strcmp(argv[1], "-p") || !strcmp(argv[1], "-a"))) {
         if (argv[1][1] == 'o') outpath = argv[2]; else if (argv[1][1] == 'i') intentpath = argv[2];
         else if (argv[1][1] == 'a') audiopath = argv[2]; else planespath = argv[2];
