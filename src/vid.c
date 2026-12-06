@@ -83,3 +83,14 @@ __attribute__((weak)) void vid_window(int x, int y)
 }
 __attribute__((weak)) void vid_scroll_mode(int h, int v) { vdp_ctrl16((uint16_t)(SYM_VDPR_MODE3 + (v << 2 | h))); }
 __attribute__((weak)) void vid_hscroll_table(uint16_t vram) { vdp_ctrl16((uint16_t)(SYM_VDPR_HSCROLL | vram >> 10)); }
+
+__attribute__((weak)) void vid_write(uint16_t vram, const uint16_t *w, uint16_t n)
+{
+    vdp_ctrl(vram_write_cmd(vram));
+    for (uint16_t i = 0; i < n; i++) vdp_data(w[i]);
+}
+__attribute__((weak)) void vid_write_fill(uint16_t vram, uint32_t n, uint16_t w)
+{
+    vdp_ctrl(vram_write_cmd(vram));
+    while (n--) vdp_data(w);
+}

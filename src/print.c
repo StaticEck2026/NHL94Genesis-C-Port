@@ -4,6 +4,7 @@
 #include "hal.h"
 #include "rom.h"
 #include "symbols_gen.h"
+#include "vid.h"
 
 /* ---- printing --------------------------------------------------------------------------- */
 
@@ -19,18 +20,31 @@ static struct Plane print_map(void)
 /* asl.w Dn: the count is taken mod 64 and 16 or more clears the word */
 static uint16_t asl_w(uint16_t v, uint16_t n) { n &= 63; return n >= 16 ? 0 : (uint16_t)(v << n); }
 
+static uint16_t print_addr(void);
+
+/* N1: a printing routine's cells gathered into runs, each run one vid_write (a position set, then
+ * the cells after it), in the order the routine made them; the last run ended before it returns */
+static struct { uint16_t at, n; int open; uint16_t w[512]; } run;
+static void run_end(void) { if (run.open) { vid_write(run.at, run.w, run.n); run.open = 0; } }
+static void run_at(uint16_t a) { run_end(); run.at = a; run.n = 0; run.open = 1; }
+static void run_put(uint16_t w)
+{
+    if (run.n == 512) run_at((uint16_t)(run.at + 2 * run.n));   /* (a run that long: none in the game's strings) */
+    run.w[run.n++] = w;
+}
+
 /* Framer's .tbline: one row of the frame from the three-entry map row at framer word index
  * col: left, w-2 middles, right */
 static void frame_row(const uint8_t *map, uint16_t *col, uint16_t base, uint16_t w)
 {
-    xyVmMap();
+    run_at(print_addr());
     g.printy++;
-    vdp_data((uint16_t)(rd16(map + *col) + base));
+    run_put((uint16_t)(rd16(map + *col) + base));
     *col += 2;
     uint16_t n = (uint16_t)(w - 3);
-    do vdp_data((uint16_t)(rd16(map + *col) + base)); while (n-- != 0);
+    do run_put((uint16_t)(rd16(map + *col) + base)); while (n-- != 0);
     *col += 2;
-    vdp_data((uint16_t)(rd16(map + *col) + base));
+    run_put((uint16_t)(rd16(map + *col) + base));
     *col += 2;
 }
 
@@ -56,13 +70,16 @@ static uint32_t push_string(uint8_t *p, const uint8_t *end)
     return ram_addr(p);
 }
 
-/* print94.asm:xyVmMap. Set the VDP to write at printx/printy on the map printm. */
-void xyVmMap(void)
+/* the VRAM address of printx/printy on the map printm */
+static uint16_t print_addr(void)
 {
     struct Plane m = print_map();
     uint16_t row = asl_w(g.printy, m.colshift);
-    Vmaddr((uint16_t)(((uint16_t)(g.printx + row) << 1) + m.vram));
+    return (uint16_t)(((uint16_t)(g.printx + row) << 1) + m.vram);
 }
+
+/* print94.asm:xyVmMap. Set the VDP to write at printx/printy on the map printm. */
+void xyVmMap(void) { Vmaddr(print_addr()); }
 
 /* print94.asm:eraser. d0/d1 = width/height, d2 = map word: fill the rectangle at
  * printx/printy (printy advances, wrapping at 32 rows). */
@@ -71,9 +88,7 @@ void eraser(uint16_t w, uint16_t h, uint16_t attr)
     uint16_t saved = g.disflags;
     g.disflags |= HI(dfng);
     do {
-        xyVmMap();
-        uint16_t n = w;
-        do vdp_data(attr); while (--n != 0);
+        vid_write_fill(print_addr(), w ? w : 0x10000u, attr);
         g.printy = (uint16_t)((g.printy + 1) & 0x1F);
     } while (--h != 0);
     g.disflags = saved;
@@ -97,6 +112,7 @@ void Framer(uint16_t w, uint16_t h)
     } while (--rows >= 0);
     col += 6;
     frame_row(map, &col, base, w);
+    run_end();
     g.disflags = saved;
 }
 
@@ -120,7 +136,7 @@ void ControlCode_SetMap(struct PrintState *st)
     uint8_t m = text_next(&st->p);
     st->count--;
     g.printm = (uint16_t)(((m & 3) << 2) - 4);
-    xyVmMap();
+    run_at(print_addr());
 }
 
 /* print94.asm:ControlCode_SetAttribute. Code -2: the next byte is palette / priority -> printa. */
@@ -132,13 +148,13 @@ void ControlCode_SetAttribute(struct PrintState *st)
 }
 
 /* print94.asm:ControlCode_SetX. Code -3: printx = the next byte. */
-void ControlCode_SetX(struct PrintState *st) { g.printx = text_next(&st->p); st->count--; xyVmMap(); }
+void ControlCode_SetX(struct PrintState *st) { g.printx = text_next(&st->p); st->count--; run_at(print_addr()); }
 /* print94.asm:ControlCode_SetY. Code -4: printy = the next byte. */
-void ControlCode_SetY(struct PrintState *st) { g.printy = text_next(&st->p); st->count--; xyVmMap(); }
+void ControlCode_SetY(struct PrintState *st) { g.printy = text_next(&st->p); st->count--; run_at(print_addr()); }
 /* print94.asm:ControlCode_AddX. Code -5: printx += the next (signed) byte. */
-void ControlCode_AddX(struct PrintState *st) { g.printx = (uint16_t)(g.printx + (int8_t)text_next(&st->p)); st->count--; xyVmMap(); }
+void ControlCode_AddX(struct PrintState *st) { g.printx = (uint16_t)(g.printx + (int8_t)text_next(&st->p)); st->count--; run_at(print_addr()); }
 /* print94.asm:ControlCode_AddY. Code -6: printy += the next (signed) byte. */
-void ControlCode_AddY(struct PrintState *st) { g.printy = (uint16_t)(g.printy + (int8_t)text_next(&st->p)); st->count--; xyVmMap(); }
+void ControlCode_AddY(struct PrintState *st) { g.printy = (uint16_t)(g.printy + (int8_t)text_next(&st->p)); st->count--; run_at(print_addr()); }
 /* print94.asm:ControlCode_SetFont. Code -7: printfontset = the next byte (char set index). */
 void ControlCode_SetFont(struct PrintState *st) { g.printfontset = (uint16_t)(text_next(&st->p) << 1); st->count--; }
 
@@ -243,8 +259,8 @@ void PutBigTile(uint16_t tile, const struct BigPen *pen)
 {
     struct Plane m = print_map();
     uint16_t row = asl_w(pen->y, m.colshift);
-    Vmaddr((uint16_t)(((uint16_t)(row + pen->x) << 1) + m.vram));
-    vdp_data((uint16_t)(tile + pen->attr));
+    uint16_t cell = (uint16_t)(tile + pen->attr);
+    vid_write((uint16_t)(((uint16_t)(row + pen->x) << 1) + m.vram), &cell, 1);
 }
 
 /* print94.asm:AddSmallFont. d4 = first char: load the small font tiles there -> d4 = next. */
@@ -280,7 +296,7 @@ struct Text printsmall_p(struct Text s)
     uint16_t saved = g.disflags;
     g.disflags |= HI(dfng);
     uint16_t chars = g.sflags6 & HI(3) ? RAM_OFF_setupfontchars : RAM_OFF_smallfontchars;
-    xyVmMap();
+    run_at(print_addr());
     uint16_t len = text_word(&s);
     struct PrintState st = { s, g.printa, (uint16_t)(len - 2) };
     while (st.count-- != 0) {
@@ -291,11 +307,12 @@ struct Text printsmall_p(struct Text s)
         }
         uint16_t tile;
         if (c == 0x40) tile = 0x7FF;
-        else if (c == 0x5E) { g.printx++; xyVmMap(); continue; }
+        else if (c == 0x5E) { g.printx++; run_at(print_addr()); continue; }
         else tile = (uint16_t)(font_char((uint8_t)c) + m16(RAM_BASE + (chars + g.printfontset)));
-        vdp_data((uint16_t)(tile + st.attr));
+        run_put((uint16_t)(tile + st.attr));
         g.printx++;
     }
+    run_end();
     g.disflags = saved;
     return st.p;
 }
@@ -307,7 +324,7 @@ struct Text print_p(struct Text s)
 {
     uint16_t saved = g.disflags;
     g.disflags |= HI(dfng);
-    xyVmMap();
+    run_at(print_addr());
     uint16_t attr = g.printa;
     uint16_t n = (uint16_t)(text_word(&s) - 2);
     while (n-- != 0) {
@@ -320,17 +337,18 @@ struct Text print_p(struct Text s)
             g.printm = (uint16_t)(((code & 3) << 2) - 4);
             g.printx = (uint16_t)(int8_t)text_next(&s);
             g.printy = (uint16_t)(int8_t)text_next(&s);
-            xyVmMap();
+            run_at(print_addr());
             n -= 2;
             continue;
         }
         uint16_t tile;
         if (c == 0x40) tile = 0x7FF;
-        else if (c == 0x5E) { g.printx++; xyVmMap(); continue; }
+        else if (c == 0x5E) { g.printx++; run_at(print_addr()); continue; }
         else tile = (uint16_t)(font_char((uint8_t)c) + (g.sflags6 & HI(3) ? g.setupfontchars : g.smallfontchars));
-        vdp_data((uint16_t)(tile + attr));
+        run_put((uint16_t)(tile + attr));
         g.printx++;
     }
+    run_end();
     g.disflags = saved;
     return s;
 }

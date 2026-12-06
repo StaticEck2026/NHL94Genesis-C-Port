@@ -18,4 +18,6 @@ void vid_mode(int wide);                                        /* 40 columns (1
 void vid_window(int x, int y);                                  /* the window plane's split (the chip's values; -1: x left as it is) */
 void vid_scroll_mode(int h, int v);                             /* h: 0 whole screen, 2 by cells, 3 by lines; v: 0 whole, 1 by columns */
 void vid_hscroll_table(uint16_t vram);                          /* where the horizontal scroll table is */
+void vid_write(uint16_t vram, const uint16_t *w, uint16_t n);  /* n words to VRAM from vram up (a row of map cells) */
+void vid_write_fill(uint16_t vram, uint32_t n, uint16_t w);     /* n of the same word (65536 at most) */
 #endif
