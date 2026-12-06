@@ -132,16 +132,18 @@ static inline void cell_row(unsigned e, int r, uint8_t *p6, uint8_t *mask)
 
 /* ---- the rink bitmap: plane B's cells, and its high-priority pixels as a mask (a plane row each) - */
 
-static inline void copy_par(uint8_t *d, const uint8_t *src, int n)   /* (src at d's byte parity: longs from the first even byte) */
-{
-    if ((uintptr_t)d & 1) { *d++ = *src++; n--; }
-    memcpy(d, src, (size_t)n);
-}
+typedef uint32_t __attribute__((may_alias, aligned(2))) u32w;   /* (a long at an even address: the 68020 moves it whole) */
+typedef uint16_t __attribute__((may_alias)) u16w;
 
-static inline void copy_run(uint8_t *d, const uint8_t *src, int n)   /* (a few bytes inline, more in longs) */
+/* n bytes from src to d, src at d's byte parity: a byte to an even address, then longs, a word and a
+ * byte (Chip RAM: the fewest bus writes; memcpy moved runs under 16 bytes a byte at a time) */
+static inline void copy_run(uint8_t *d, const uint8_t *src, int n)
 {
-    if (n < 8) { while (n--) *d++ = *src++; return; }
-    copy_par(d, src, n);
+    if (n <= 0) return;
+    if ((uintptr_t)d & 1) { *d++ = *src++; n--; }
+    for (; n >= 4; n -= 4, d += 4, src += 4) *(u32w *)d = *(const u32w *)src;
+    if (n & 2) { *(u16w *)d = *(const u16w *)src; d += 2; src += 2; }
+    if (n & 1) *d = *src;
 }
 
 static inline uint32_t rev4(uint32_t v)                  /* each byte's bits reversed (a horizontal flip) */
