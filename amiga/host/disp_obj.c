@@ -402,25 +402,34 @@ static void a_run_(int cy, int cx0, int cx1, int w0, int w1)
     }
     for (int r = 0; r < 8; r++) {
         int y = cy * 8 + r;
-        uint8_t m_any = 0, hi_any = 0, lo_any = 0;
-        for (int cx = cx0; cx <= cx1; cx++) {
+        uint8_t m_any = 0, hi_any = 0, lo_any = 0, hi_new = 0, lo_new = 0;
+        int dhi = 0, dlo = 0;                             /* (the line's counts' change: written once) */
+        uint8_t *ahi = &a_hi[y][0], *alo = &a_lo[y][0];
+        uint8_t *s0 = &st[0][par], *s1 = &st[1][par], *s2 = &st[2][par], *s3 = &st[3][par], *s4 = &st[4][par], *s5 = &st[5][par];
+        uint8_t *shp = &sh[par], *slp = &sl[par];
+        for (int cx = cx0, j = 0; cx <= cx1; cx++, j++) {
             unsigned e = ent[cx];
-            int j = par + cx - cx0;
-            uint8_t p6[6], m;
-            cell_row(e, r, p6, &m);
-            uint8_t hi = (e & 0x8000) ? m : 0, lo = (e & 0x8000) ? 0 : m;
-            for (int k = 0; k < 6; k++) st[k][j] = p6[k];
-            sh[j] = hi; sl[j] = lo;
-            m_any |= m;
-            hi_any |= hi | a_hi[y][cx];
-            lo_any |= lo | a_lo[y][cx];
-            a_row_hi[y] = (int16_t)(a_row_hi[y] + (hi != 0) - (a_hi[y][cx] != 0));
-            a_row_lo[y] = (int16_t)(a_row_lo[y] + (lo != 0) - (a_lo[y][cx] != 0));
-            a_hi[y][cx] = hi;
-            a_lo[y][cx] = lo;
-            if (hi) { if (y < a_y0[1]) a_y0[1] = y; if (y >= a_y1[1]) a_y1[1] = y + 1; }
-            if (lo) { if (y < a_y0[0]) a_y0[0] = y; if (y >= a_y1[0]) a_y1[0] = y + 1; }
+            uint32_t v = tile_row(e, r);
+            uint8_t o = opaque(v);
+            s0[j] = (uint8_t)(v >> 24); s1[j] = (uint8_t)(v >> 16); s2[j] = (uint8_t)(v >> 8); s3[j] = (uint8_t)v;
+            s4[j] = (e & 0x2000) ? o : 0;
+            s5[j] = (e & 0x4000) ? o : 0;
+            uint8_t hi = (e & 0x8000) ? o : 0, lo = (uint8_t)(o ^ hi);
+            uint8_t ohi = ahi[cx], olo = alo[cx];
+            shp[j] = hi; slp[j] = lo;
+            m_any |= o;
+            hi_new |= hi; lo_new |= lo;
+            hi_any |= hi | ohi;
+            lo_any |= lo | olo;
+            dhi += (hi != 0) - (ohi != 0);
+            dlo += (lo != 0) - (olo != 0);
+            ahi[cx] = hi;
+            alo[cx] = lo;
         }
+        a_row_hi[y] = (int16_t)(a_row_hi[y] + dhi);
+        a_row_lo[y] = (int16_t)(a_row_lo[y] + dlo);
+        if (hi_new) { if (y < a_y0[1]) a_y0[1] = y; if (y >= a_y1[1]) a_y1[1] = y + 1; }
+        if (lo_new) { if (y < a_y0[0]) a_y0[0] = y; if (y >= a_y1[0]) a_y1[0] = y + 1; }
         for (int k = 0; k < 6; k++) {
             uint32_t o = (uint32_t)(y * 6 + k) * AW + (uint32_t)cx0;
             if (m_any) copy_run(a_img + o, &st[k][par], n);
