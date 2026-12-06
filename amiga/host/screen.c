@@ -16,7 +16,7 @@ static UBYTE *planes;
 static UWORD *cop[2];
 static int cop_next, profiling, taken;
 static struct { void *view; ULONG vbr; void *l3; UWORD intena, dmacon, adkcon; } saved;
-#define COP_WORDS 512
+#define COP_WORDS 768
 #define BPLCON2_KILLEHB 0x0200                  /* six planes are 64 colours, not extra half-brite */
 
 /* the Genesis's 3-bit level as 8 bits: the host build's picture table (MDRT_RGB_GPGX, native/frontend.c) */
@@ -49,6 +49,22 @@ static UWORD *wait_line(UWORD *c, int line, int h)       /* a copper WAIT for (l
     return c;
 }
 
+/* the profiler's samples: a copper interrupt on every eighth line of the frame from `from` to before
+ * `to` (beam lines), those whose line number is the list's phase mod 8. The phase moves on with every
+ * list built, so over a run every line of the frame is sampled alike: a sample is never tied to one
+ * point of the pass (the passes are paced to the vblank) and the vertical blank's lines are sampled too */
+static int prof_phase;
+static UWORD *samples(UWORD *c, int from, int to)
+{
+    for (int l = from + ((prof_phase - from) & 7); l < to; l += 8) {
+        c = wait_line(c, l, 0x06);
+        c = mv(c, INTREQ, 0x8010);
+    }
+    return c;
+}
+#define FRAME_LINES (screen_pal ? 312 : 262)
+#define FIRST_SAMPLE 0x10                                 /* (after the list's moves at the top of the frame) */
+
 static void build(UWORD *c)
 {
     const struct disp *d = &disp;
@@ -68,11 +84,11 @@ static void build(UWORD *c)
     c = mv(c, BPL2MOD, w320 ? 0 : 8);
     c = plane_ptrs(c, screen_plane[0], SCREEN_PLANE_BYTES);
     c = colours(c);
-    if (profiling)                                        /* a copper interrupt every 8 lines of the picture: the profiler's samples */
-        for (int l = vstart; l < vstart + 224 && l < 0xFF; l += 8) {
-            *c++ = (UWORD)(l << 8 | 0x07); *c++ = 0xFFFE;
-            c = mv(c, INTREQ, 0x8010);
-        }
+    if (profiling) {                                      /* the profiler's samples, over the whole frame */
+        wait_line(c, -1, 0);
+        c = samples(c, FIRST_SAMPLE, FRAME_LINES);
+        prof_phase = (prof_phase + 3) & 7;
+    }
     *c++ = 0xFFFF;
     *c = 0xFFFE;
 }
@@ -124,17 +140,23 @@ void screen_prepare_obj(const UBYTE *buf, int px0, int py0)
     wait_line(c, -1, 0);
     int split = 256 - py0;                                /* the screen line where the buffer's line 0 comes round again */
     int split_done = split >= 224;
-    for (int l = 0; l < 224; l += 8) {                    /* (the profiler's copper interrupts and the split, in line order) */
+    if (profiling) c = samples(c, FIRST_SAMPLE, vstart);  /* (the profiler's samples above the picture) */
+    for (int l = profiling ? (prof_phase - vstart) & 7 : 224; l < 224; l += 8) {   /* (the samples in the picture and the split, in line order) */
         if (!split_done && split - 1 <= l) {
             c = wait_line(c, vstart + split - 1, 0xD0);   /* (after the last fetch of the line before: 12 moves end before the next fetch) */
             c = plane_ptrs(c, buf + first, OBJ_RW);
             split_done = 1;
         }
-        if (profiling && vstart + l < 0xFF) { c = wait_line(c, vstart + l, 0x06); c = mv(c, INTREQ, 0x8010); }
+        c = wait_line(c, vstart + l, 0x06);
+        c = mv(c, INTREQ, 0x8010);
     }
     if (!split_done) {
         c = wait_line(c, vstart + split - 1, 0xD0);
         c = plane_ptrs(c, buf + first, OBJ_RW);
+    }
+    if (profiling) {                                      /* (and below it, to the frame's end) */
+        c = samples(c, vstart + 224, FRAME_LINES);
+        prof_phase = (prof_phase + 3) & 7;
     }
     *c++ = 0xFFFF;
     *c = 0xFFFE;
