@@ -119,6 +119,8 @@ void ValidationRoutine(void);
 uint16_t randomd0(uint16_t range);        /* d0 = range -> d0 = random 0..range-1; advances seed */
 uint16_t randomd0s(uint16_t range);       /* d0 -> d0, signed random */
 void sfx(int16_t n);                       /* word on stack: sound effect, -1 = none */
+int music_wanted(void);                   /* a port's setting (weak: 1): songs played */
+int title_credits_wanted(void);           /* a port's setting (weak: 1): the title's credits */
 void song(int16_t n);                      /* word on stack: song number */
 uint16_t Sroot(uint32_t v);                /* d0.l -> d0 */
 void forceblack(void);

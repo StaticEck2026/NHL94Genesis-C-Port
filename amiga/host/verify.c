@@ -320,6 +320,11 @@ static ULONG ref_len, t_start;
 static jmp_buf stop;
 static struct result *R;
 
+/* PLAY: no songs for now (the native sound is not good enough yet: native_plan.md N4), the sound
+ * effects kept; the title held without its credits until Start */
+int music_wanted(void) { return !K->play; }
+int title_credits_wanted(void) { return !K->play; }
+
 uint16_t plat_buttons(int pad, long h)
 {
     if (K->play) {                                        /* (PLAY: on the title any button is Start: a joystick has none) */

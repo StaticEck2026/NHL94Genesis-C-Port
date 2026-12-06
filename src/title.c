@@ -31,6 +31,10 @@ static void screen_layout(void)
 /* title94.asm:TitleScreen. The title screen (TitleScreenImg, the NHL shield, the NHLPA logo,
  * the title) with its own vblank (VBlank_TitleScreen: a line scroll), the title song, then the
  * credits (Credits, then CreditsList) scrolling up a row at a time until they end or Start. */
+/* the platform's choice: the credits shown and scrolled, or the title held until Start (a port's
+ * setting; the cartridge: shown) */
+__attribute__((weak)) int title_credits_wanted(void) { return 1; }
+
 void TitleScreen(void)
 {
     static const uint8_t font[8] = { 0x0D, 0x10, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF };
@@ -72,7 +76,8 @@ void TitleScreen(void)
     g.smallfontchars = c;
     DecompressGraphicsWithRemap(ART(SmallFontMap) + 8, c, rom_find(SYM_TitleScreen, SYM_CreditsPrintRow, font, 8));
     printz(str_TitleScreen_8, sizeof str_TitleScreen_8);
-    CreditsPrintRow(SYM_Credits);
+    int credits = title_credits_wanted();
+    if (credits) CreditsPrintRow(SYM_Credits);
     g.Vscroll += 0x20;
     g.clampcounter = 0x104;
     g.playoffspritex = 0x120;
@@ -83,6 +88,7 @@ void TitleScreen(void)
     song(SYM_SngTitle);
     CreditsLineScroll();
     cpu_set_sr(0x2500);
+    if (!credits) for (;;) if (CreditsWait()) return;
     do if (CreditsWait()) return; while (g.clampcounter != 0);
     for (int i = 0; i <= 0x3C; i++) if (CreditsWait()) return;
     printz(str_TitleScreen_9, sizeof str_TitleScreen_9);

@@ -99,10 +99,14 @@ void p_turnoff(void)
 /* sound94.asm:play_sfx_or_music_track. d0 = sound 0-$7A ($30 and up are songs, which stop the
  * current song first): start its event stream (SoundStreamTable) in the free track slot (the
  * one with the lowest pointer) and reset that track's eight voices (volume $7F). */
+/* the platform's choice: songs (tracks $30 up) played or not (a port's setting; the cartridge: yes) */
+__attribute__((weak)) int music_wanted(void) { return 1; }
+
 void play_sfx_or_music_track(uint16_t n)
 {
     if (n > 0x7A) { rtsfx(); return; }
     if ((int16_t)n >= 0x30) stop_current_song(n);
+    if ((int16_t)n >= 0x30 && !music_wanted()) return;
     struct TrackSlot *slot = &g.fm_slots[0];
     int32_t low = (int32_t)slot->stream;
     uint16_t track = 7;
