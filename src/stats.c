@@ -1232,13 +1232,11 @@ uint16_t SetupScreen(uint16_t row, uint16_t rows)
     g.disflags &= (uint16_t)~HI(dfok);
     uint16_t saved = g.disflags;
     g.disflags |= HI(dfng);
-    Vmaddr(g.VSPRITES);
-    vdp_data32(0);
+    vid_write32(g.VSPRITES, 0);
     vid_mode(1);
     g.maps[2].colshift = 6;
     vid_hscroll_table(0);
-    Vmaddr(0);
-    vdp_data32(0);
+    vid_write32(0, 0);
     g.disflags = saved;
     g.disflags &= (uint16_t)~HI(df32c);
     DecompressGraphicsWithRemap(ART(FramerMap) + 8, g.framercset, rom_find(SYM_SetupScreen, SYM_SetupScreen + 0x100, framer, 8));
@@ -1274,8 +1272,7 @@ void ReloadRinkGraphics(void)
     static const uint8_t table[8] = { 0x43, 0x43, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF };
     uint16_t saved = g.disflags;
     g.disflags |= HI(dfng);
-    Vmaddr(g.VSCRLPM);
-    vdp_data32(0);
+    vid_write32(g.VSCRLPM, 0);
     vid_hscroll_table(g.VSCRLPM);
     vid_mode(0);
     g.maps[2].colshift = 5;

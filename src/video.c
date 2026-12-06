@@ -199,8 +199,7 @@ void dodmalist(void)
 /* video94.asm:SetScroll2. Write Hscroll / Vscroll to the VDP. */
 void SetScroll2(void)
 {
-    Vmaddr((uint16_t)(g.VSCRLPM + 2));
-    vdp_data(g.Hscroll);
+    vid_write_fill((uint16_t)(g.VSCRLPM + 2), 1, g.Hscroll);
     vid_vscroll(1, g.Vscroll);
 }
 

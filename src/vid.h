@@ -20,4 +20,5 @@ void vid_scroll_mode(int h, int v);                             /* h: 0 whole sc
 void vid_hscroll_table(uint16_t vram);                          /* where the horizontal scroll table is */
 void vid_write(uint16_t vram, const uint16_t *w, uint16_t n);  /* n words to VRAM from vram up (a row of map cells) */
 void vid_write_fill(uint16_t vram, uint32_t n, uint16_t w);     /* n of the same word (65536 at most) */
+void vid_write32(uint16_t vram, uint32_t v);                    /* two words, as one long */
 #endif

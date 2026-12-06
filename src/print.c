@@ -20,8 +20,6 @@ static struct Plane print_map(void)
 /* asl.w Dn: the count is taken mod 64 and 16 or more clears the word */
 static uint16_t asl_w(uint16_t v, uint16_t n) { n &= 63; return n >= 16 ? 0 : (uint16_t)(v << n); }
 
-static uint16_t print_addr(void);
-
 /* N1: a printing routine's cells gathered into runs, each run one vid_write (a position set, then
  * the cells after it), in the order the routine made them; the last run ended before it returns */
 static struct { uint16_t at, n; int open; uint16_t w[512]; } run;
@@ -71,7 +69,7 @@ static uint32_t push_string(uint8_t *p, const uint8_t *end)
 }
 
 /* the VRAM address of printx/printy on the map printm */
-static uint16_t print_addr(void)
+uint16_t print_addr(void)
 {
     struct Plane m = print_map();
     uint16_t row = asl_w(g.printy, m.colshift);

@@ -5,6 +5,7 @@
 #include "rom.h"
 #include "symbols_gen.h"
 #include "menu_strings_gen.h"
+#include "vid.h"
 
 #define PRINTSMALLZ(s) printsmallz(s, sizeof s)
 
@@ -138,8 +139,9 @@ void PutTeamBlock(uint16_t off)
     g.disflags |= HI(dfng);
     uint8_t *src = g.TeamBlockMap + off;
     for (int r = 0; r < 2; r++) {
-        xyVmMap();
-        for (int i = 0; i < 11; i++, src += 2) vdp_data(rd16(src));
+        uint16_t cells[11];
+        for (int i = 0; i < 11; i++, src += 2) cells[i] = rd16(src);
+        vid_write(print_addr(), cells, 11);
         g.printy++;
     }
     g.printx += 0xB;

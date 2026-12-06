@@ -257,8 +257,7 @@ void view_rink_mode(void)
     uint16_t saved = g.disflags;
     g.disflags |= HI(dfng);
     vid_mode(1);
-    Vmaddr(g.VSCRLPM);
-    vdp_data(VIEW_SHIFT);
+    vid_write_fill(g.VSCRLPM, 1, VIEW_SHIFT);
     g.disflags = saved;
 }
 
@@ -699,8 +698,7 @@ void VBlank_Playoff(void)
             uint16_t n = g.Sattsize;
             g.Sattsize = 0;
             DoDMA(ram_addr(g.Satt), n, g.VSPRITES);
-            Vmaddr(g.VSCRLPM);
-            vdp_data((uint16_t)(0xFEA0 + g.DispAttribCtr));
+            vid_write_fill(g.VSCRLPM, 1, (uint16_t)(0xFEA0 + g.DispAttribCtr));
         }
         cramfade();
     }

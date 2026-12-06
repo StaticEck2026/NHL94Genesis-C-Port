@@ -94,3 +94,8 @@ __attribute__((weak)) void vid_write_fill(uint16_t vram, uint32_t n, uint16_t w)
     vdp_ctrl(vram_write_cmd(vram));
     while (n--) vdp_data(w);
 }
+__attribute__((weak)) void vid_write32(uint16_t vram, uint32_t v)
+{
+    vdp_ctrl(vram_write_cmd(vram));
+    vdp_data32(v);
+}

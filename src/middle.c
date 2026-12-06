@@ -483,8 +483,8 @@ void setVram_0(void)
     vid_window(0, 0);                                  /* no window plane */
     vdp_ctrl16(SYM_VDPR_BGCOL);                        /* colour 0 is the border */
     vid_scroll_mode(0, 0);                             /* whole-screen scroll */
-    vdp_ctrl(VSRAM_W);
-    vdp_data32(0);
+    vid_vscroll(0, 0);
+    vid_vscroll(1, 0);
     g.disflags = saved;
 }
 
@@ -513,13 +513,16 @@ uint16_t dobitmap(uint32_t pal, uint32_t map, uint32_t tiles, uint16_t x, uint16
     uint32_t m = map;
     uint16_t row = y, rows = h;
     do {
-        xyVmMap();
         uint16_t off = (uint16_t)(((uint16_t)(row * m16(m)) + x) << 1);
-        uint16_t cols = w;
+        uint16_t cols = w, n = 0;
+        static uint16_t cells[256];
+        uint16_t at = print_addr();
         do {
-            vdp_data((uint16_t)((m16(m + 4 + (int16_t)off) + start) ^ attr));
+            cells[n++] = (uint16_t)((m16(m + 4 + (int16_t)off) + start) ^ attr);
             off += 2;
+            if (n == 256) { vid_write(at, cells, n); at = (uint16_t)(at + 2 * n); n = 0; }   /* (a row that wide: none in the game's art) */
         } while (--cols != 0);
+        if (n) vid_write(at, cells, n);
         g.printy++;
         row++;
     } while (--rows != 0);

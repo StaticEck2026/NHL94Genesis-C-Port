@@ -7,6 +7,7 @@
 #include "rom.h"
 #include "rules.h"
 #include "rosters.h"
+#include "vid.h"
 
 /* A byte access to a word flag (btst #n,(x).w) tests bit n of the HIGH byte: bit n+8 of the word. */
 #define HI(n) (1u << ((n) + 8))
@@ -164,6 +165,7 @@ int CopyBackwardReverseRun(struct Unpack *u, uint16_t count, uint8_t dist);
 void FlushOutputBuffer(struct Unpack *u);
 /* ---- print94.asm: text printing ---- */
 void xyVmMap(void);
+uint16_t print_addr(void);                /* where xyVmMap would set the VDP */
 /* a String's bytes read one at a time: the code's own (host bytes) or at a 68000 address, the
  * cartridge's or RAM's */
 struct Text { const uint8_t *host; uint32_t at; };

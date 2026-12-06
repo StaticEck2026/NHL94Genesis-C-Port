@@ -475,13 +475,11 @@ void PlayerCards(void)
     g.disflags &= (uint16_t)~HI(dfok);
     uint16_t saved = g.disflags;
     g.disflags |= HI(dfng);
-    Vmaddr(g.VSPRITES);
-    vdp_data32(0);
+    vid_write32(g.VSPRITES, 0);
     vid_mode(1);
     g.maps[2].colshift = 6;
     vid_hscroll_table(0);
-    Vmaddr(0);
-    vdp_data32(0);
+    vid_write32(0, 0);
     g.disflags = saved;
     g.disflags &= (uint16_t)~HI(df32c);
     CountGoalies();

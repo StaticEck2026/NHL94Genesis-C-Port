@@ -3,6 +3,7 @@
 #include <string.h>
 #include "hal.h"
 #include "symbols_gen.h"
+#include "vid.h"
 
 /* sram94.asm:InitSaveRAM. Copy save RAM to work RAM $0000-$1FFF and check it (ValidateSRAM); a
  * bad one is cleared and read again. With the vblank counting Vcount only (VBcount). Two
@@ -43,8 +44,7 @@ void InitSaveRAM(void)
     return;
 flash:
     for (uint16_t c = colour;; c = (uint16_t)(c - step)) {
-        vdp_ctrl(CRAM_W);                                 /* colour 0: the background */
-        vdp_data(c & colour);
+        vid_palette_set(0, (uint16_t)(c & colour));       /* colour 0: the background */
         SRAMWaitVblank();
     }
 }
