@@ -127,3 +127,21 @@ active play the logic (median 0.38 of a frame) and a drawing (median 0.26) fit a
 pass in four is drawn: the pacing carries up to 3 vblanks of lateness, and while it is behind, a pass whose
 next vblank is already due is not drawn. The remaining loss is the screen builds and the slow drawings'
 tail (p90 1.2 frames), and the picture rate is the open measure next to the speed. Next: see STATUS.md.
+
+**Option 2, the picture rate in active play (same playtest):**
+
+| Commit | Change | Speed | Match passes drawn (of 7,000) |
+|---|---|---|---|
+| 3493466 | before (rebuilds made ahead, composed pictures drawn ahead) | 97.3% | 1,630 |
+| b72eab3 | plane A's background work reaches its lower rows | 96.7% | **2,323** |
+| f20563a | one mask row staged (and a_run timed: 5.4 raster lines a cell) | 96.5% | 2,321 |
+| df873c7 | a_run's counts once a line | 96.9% | 2,304 |
+
+b72eab3 fixes a real fault: after the message bar's window moved, the background redraw of plane A asked for
+time after every row, empty ones included, and never reached the bottom rows, so 136 cells stayed waiting
+and most match passes were held back for the scene (5,476 of them; now 1,444). More pictures cost drawing
+time, hence the dip in speed. Plane A's cells are now the target: 25,994 cells in 117,827 raster lines (4.5
+lines a cell after df873c7, from 5.4), about 2.6% of the run. Next: a_run in 68020 code (D-16).
+
+Note: `SHOW SKIP` without `TIME` reported 115 differing pictures in a 2,500-pass run; with `TIME` (the
+measured mode) A-DISPLAY-PLANES passes. That combination is to be looked at separately.
