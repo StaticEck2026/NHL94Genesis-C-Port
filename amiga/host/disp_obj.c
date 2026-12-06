@@ -682,9 +682,9 @@ static void sprite_list(void)
      * limits at the end was over them when its last sprite came */
     static int16_t dcount[SH + 1], ddots[SH + 1];
     static int16_t ly0[80], ly1[80], lmask[80];
-    int nl = 0, lmin = SH, lmax = 0;
-    memset(dcount, 0, sizeof dcount);
-    memset(ddots, 0, sizeof ddots);
+    int nl = 0;
+    static int16_t ev[160];                               /* (the lines where a sprite starts or ends: the counts change only there) */
+    int nev = 0;
     nsp = 0;
     while (seen++ < total) {
         const uint8_t *c = disp.sat + link * 8, *q = disp.spr + link * 8;
@@ -698,11 +698,17 @@ static void sprite_list(void)
         if (!art) disp_unstale_range(e & 0x7FF, (unsigned)(sw * sh));   /* (its tiles made from VRAM if they are behind it; drawn from the cartridge, not needed) */
         int l0 = y < 0 ? 0 : y, l1 = y + sh * 8 < SH ? y + sh * 8 : SH;
         if (l0 < l1) {
+            for (int k = 0; k < 2; k++) {                 /* (each line once in ev, its sums zeroed when first seen) */
+                int l = k ? l1 : l0, i = nev;
+                while (i > 0 && ev[i - 1] > l) i--;
+                if (i > 0 && ev[i - 1] == l) continue;
+                memmove(&ev[i + 1], &ev[i], (size_t)(nev - i) * sizeof ev[0]);
+                ev[i] = (int16_t)l; nev++;
+                dcount[l] = 0; ddots[l] = 0;
+            }
             dcount[l0]++; dcount[l1]--;
             ddots[l0] = (int16_t)(ddots[l0] + sw * 8); ddots[l1] = (int16_t)(ddots[l1] - sw * 8);
             ly0[nl] = (int16_t)l0; ly1[nl] = (int16_t)l1; lmask[nl] = (int16_t)(rawx == 0); nl++;
-            if (l0 < lmin) lmin = l0;
-            if (l1 > lmax) lmax = l1;
         }
         if (y < SH && y + sh * 8 > 0 && x < WPX && x + sw * 8 > 0) {
             sp[nsp].x = x; sp[nsp].y = y; sp[nsp].w = sw * 8; sp[nsp].h = sh * 8;
@@ -712,9 +718,9 @@ static void sprite_list(void)
         if (!next || next >= total) break;
         link = next;
     }
-    for (int l = lmin, cnt = 0, dt = 0; l < lmax; l++) {   /* (the lines with sprites only: the sums are 0 before them) */
-        cnt += dcount[l]; dt += ddots[l];
-        if (cnt > per_line || dt > WPX) cpu_line[l] = 1;
+    for (int k = 0, cnt = 0, dt = 0; k + 1 < nev; k++) {   /* (between two such lines the counts stay: the lines from one to the next marked at once) */
+        cnt += dcount[ev[k]]; dt += ddots[ev[k]];
+        if (cnt > per_line || dt > WPX) memset(&cpu_line[ev[k]], 1, (size_t)(ev[k + 1] - ev[k]));
     }
     for (int i = 0; i < nl; i++) {                        /* (a sprite at X 0 masks the ones after it: a line where an earlier one is) */
         if (!lmask[i]) continue;
