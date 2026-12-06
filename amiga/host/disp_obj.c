@@ -766,25 +766,32 @@ static void spr_build(const struct spr *s, int slot)
     const int sw = s->w / 8, sh = s->h / 8, hf = (e & 0x0800) != 0, vf = (e & 0x1000) != 0;
     const uint32_t k4 = (e & 0x2000) ? ~0u : 0, k5 = (e & 0x4000) ? ~0u : 0;
     uint32_t *di = (uint32_t *)(void *)(spr_img + slot * SPR_BYTES), *dm = (uint32_t *)(void *)(spr_mask + slot * SPR_BYTES);
-    for (int ty = 0; ty < s->h; ty++, di += 9, dm += 9) {
-        int row = vf ? s->h - 1 - ty : ty;
-        uint32_t p0 = 0, p1 = 0, p2 = 0, p3 = 0;
+    for (int tyb = 0; tyb < sh; tyb++) {                  /* (a band of eight rows: each column's tile looked up once) */
+        const int trow = vf ? sh - 1 - tyb : tyb;
+        const uint32_t *tp[4];
+        uint32_t tmp[4][8];
         for (int tx = 0; tx < sw; tx++) {
-            int col = hf ? sw - 1 - tx : tx, sft = 24 - 8 * tx;
-            uint32_t v;
-            if (s->art) { uint32_t tmp[8]; v = disp_cart_tile(s->art + 32u * (uint32_t)(col * sh + (row >> 3)), tmp)[row & 7]; }
-            else v = disp.tile[(t0 + (unsigned)(col * sh + (row >> 3))) & 0x7FF][row & 7];
-            if (hf) v = (uint32_t)rev[v >> 24] << 24 | (uint32_t)rev[(v >> 16) & 0xFF] << 16 | (uint32_t)rev[(v >> 8) & 0xFF] << 8 | rev[v & 0xFF];
-            p0 |= (v >> 24) << sft;
-            p1 |= ((v >> 16) & 0xFF) << sft;
-            p2 |= ((v >> 8) & 0xFF) << sft;
-            p3 |= (v & 0xFF) << sft;
+            int col = hf ? sw - 1 - tx : tx;
+            tp[tx] = s->art ? disp_cart_tile(s->art + 32u * (uint32_t)(col * sh + trow), tmp[tx]) : disp.tile[(t0 + (unsigned)(col * sh + trow)) & 0x7FF];
         }
-        uint32_t m = p0 | p1 | p2 | p3, p4 = m & k4, p5 = m & k5;
-        di[0] = BE(p0); di[1] = BE(p1 >> 16); di[2] = BE(p1 << 16); di[3] = BE(p2); di[4] = BE(p3 >> 16); di[5] = BE(p3 << 16);
-        di[6] = BE(p4); di[7] = BE(p5 >> 16); di[8] = BE(p5 << 16);
-        uint32_t m0 = BE(m), m1 = BE(m >> 16), m2 = BE(m << 16);
-        dm[0] = m0; dm[1] = m1; dm[2] = m2; dm[3] = m0; dm[4] = m1; dm[5] = m2; dm[6] = m0; dm[7] = m1; dm[8] = m2;
+        for (int r8 = 0; r8 < 8; r8++, di += 9, dm += 9) {
+            const int rr = vf ? 7 - r8 : r8;
+            uint32_t p0 = 0, p1 = 0, p2 = 0, p3 = 0;
+            for (int tx = 0; tx < sw; tx++) {
+                int sft = 24 - 8 * tx;
+                uint32_t v = tp[tx][rr];
+                if (hf) v = (uint32_t)rev[v >> 24] << 24 | (uint32_t)rev[(v >> 16) & 0xFF] << 16 | (uint32_t)rev[(v >> 8) & 0xFF] << 8 | rev[v & 0xFF];
+                p0 |= (v >> 24) << sft;
+                p1 |= ((v >> 16) & 0xFF) << sft;
+                p2 |= ((v >> 8) & 0xFF) << sft;
+                p3 |= (v & 0xFF) << sft;
+            }
+            uint32_t m = p0 | p1 | p2 | p3, p4 = m & k4, p5 = m & k5;
+            di[0] = BE(p0); di[1] = BE(p1 >> 16); di[2] = BE(p1 << 16); di[3] = BE(p2); di[4] = BE(p3 >> 16); di[5] = BE(p3 << 16);
+            di[6] = BE(p4); di[7] = BE(p5 >> 16); di[8] = BE(p5 << 16);
+            uint32_t m0 = BE(m), m1 = BE(m >> 16), m2 = BE(m << 16);
+            dm[0] = m0; dm[1] = m1; dm[2] = m2; dm[3] = m0; dm[4] = m1; dm[5] = m2; dm[6] = m0; dm[7] = m1; dm[8] = m2;
+        }
     }
     spr_key[slot].key = spr_keyof(s);
     spr_key[slot].used = pass_no;
