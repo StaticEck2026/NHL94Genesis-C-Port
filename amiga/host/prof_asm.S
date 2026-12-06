@@ -207,6 +207,26 @@ mix_add:
 	movem.l	(%sp)+,%d2-%d7/%a2-%a3
 	rts
 
+/* void mix_out(int8_t *out, const int16_t *acc, const int8_t *clip, int n): each sum through clip
+ * (centred: a sum of four voices, -512 to 511) to a byte */
+	.globl	mix_out
+mix_out:
+	move.l	%d2,-(%sp)
+	move.l	8(%sp),%a0
+	move.l	12(%sp),%a1
+	move.l	16(%sp),%d1
+	move.l	20(%sp),%d2
+	subq.w	#1,%d2
+	move.l	%a2,-(%sp)
+	move.l	%d1,%a2
+.Lmoloop:
+	move.w	(%a1)+,%d0
+	move.b	(%a2,%d0.w),(%a0)+
+	dbra	%d2,.Lmoloop
+	move.l	(%sp)+,%a2
+	move.l	(%sp)+,%d2
+	rts
+
 	.bss
 	.globl	mix_busy
 mix_busy:

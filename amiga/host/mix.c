@@ -20,6 +20,9 @@
 #define INTF_MIX (0x0080 << PAULA_MIX)
 
 void mix_l4(void);                                        /* prof_asm.S */
+void mix_out(int8_t *out, const int16_t *acc, const int8_t *clip, int n);   /* prof_asm.S */
+static int8_t clip_tab[1024];                             /* [a sum + 512]: the sum held to a byte */
+static int silent[2];                                     /* (a block left silent already) */
 void mix_add(int16_t *acc, const int8_t *wave, const int16_t *vol, uint32_t *pos, uint32_t step, uint32_t len, int first, int n);   /* prof_asm.S */
 static int16_t vol_tab[65][256];                          /* [level][a sample's byte]: the sample times level / 64 */
 static int16_t acc[MIX_BLOCK];
@@ -49,9 +52,11 @@ static void fill(int8_t *out)
     __asm__ volatile ("move.w %0,%%sr" :: "d"(sr) : "memory");
     mix_blocks++;
     mix_voice_blocks += (unsigned long)n;
-    if (!n) { memset(out, 0, MIX_BLOCK); return; }
+    int b = out != sound_mix_buf;
+    if (!n) { if (!silent[b]) memset(out, 0, MIX_BLOCK); silent[b] = 1; return; }
+    silent[b] = 0;
     for (int j = 0; j < n; j++) mix_add(acc, v[j].w, v[j].vt, &pos[v[j].i], v[j].step, v[j].len, j == 0, MIX_BLOCK);
-    for (int k = 0; k < MIX_BLOCK; k++) { int a = acc[k]; out[k] = (int8_t)(a > 127 ? 127 : a < -128 ? -128 : a); }
+    mix_out(out, acc, clip_tab + 512, MIX_BLOCK);
 }
 
 /* the level 4 interrupt's work (prof_asm.S mix_l4: the request cleared, the level lowered) */
@@ -69,7 +74,9 @@ void mix_start(void)
     if (running || !sound_mix_buf) return;
     for (int l = 0; l <= 64; l++)
         for (int s = 0; s < 256; s++) vol_tab[l][s] = (int16_t)((int8_t)s * l / 64);
+    for (int a = 0; a < 1024; a++) clip_tab[a] = (int8_t)(a - 512 > 127 ? 127 : a - 512 < -128 ? -128 : a - 512);
     memset(pos, 0, sizeof pos);
+    silent[0] = silent[1] = 1;
     memset(sound_mix_buf, 0, 2 * MIX_BLOCK);
     vbr = get_vbr();
     void *volatile *vec = (void *volatile *)(vbr + 0x70);

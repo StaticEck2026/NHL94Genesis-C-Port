@@ -310,10 +310,11 @@ void sound_frame(void)
                 int i = order[j];
                 if (owner[i] == 20) continue;
                 int lvl = !owner[i] ? -1 : owner[i] <= 7 ? fm_level(&fm[owner[i] - 1]) : 30;
-                if (owner[i] == e + 1) lvl = -2;
+                if (owner[i] == e + 1) lvl = i < 4 ? -2 : -1;   /* (its own mix voice no better than a free channel: back on Paula's own at a key on, where the wave starts again anyway) */
                 if (lvl < best) { best = lvl; v = i; }
             }
             if (v < 0) continue;
+            for (int i = 4; i < SOUND_VOICES; i++) if (i != v && owner[i] == e + 1) { owner[i] = 0; paula[i].vol = 0; }
             if (owner[v] && owner[v] <= 7 && owner[v] != e + 1) fm[owner[v] - 1].voice = -1;
             else if (owner[v] >= 10 && owner[v] < 20) psg.voice[owner[v] - 10] = -1;
             owner[v] = e + 1;
