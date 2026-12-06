@@ -128,8 +128,19 @@ int hal_skipping;                                         /* (the game in a scre
 void hal_skippable(int on) { hal_skipping = on; }
 void hal_sprite_art_clear(void) { memset(art_tiles, 0, sizeof art_tiles); }
 
+#ifdef HAL_TRACE                                          /* (amiga/tools/halcheck.c HALCHECK_VTRACE: who writes VRAM, and how) */
+const void *hal_trace_caller, *hal_trace_up[2];           /* (the call site, and the two above it: a build with frame pointers) */
+int hal_trace_dma;
+#define TRACE_CALLER() (hal_trace_caller = __builtin_return_address(0), hal_trace_up[0] = __builtin_return_address(1), hal_trace_up[1] = __builtin_return_address(2))
+#define TRACE_DMA(on) (hal_trace_dma = (on))
+#else
+#define TRACE_CALLER() ((void)0)
+#define TRACE_DMA(on) ((void)0)
+#endif
+
 static void dma_68k(void)
 {
+    TRACE_DMA(1);
     uint32_t n = dma_length();
     uint32_t bank = (uint32_t)(core.reg[23] & 0x7F) << 17;
     uint32_t src = (uint32_t)(core.reg[22] << 8 | core.reg[21]) << 1;
@@ -164,6 +175,7 @@ static void dma_68k(void)
         n--;
     }
     dma_end();
+    TRACE_DMA(0);
 }
 
 static void dma_copy(void)
@@ -228,13 +240,14 @@ __attribute__((noinline)) static void data16(uint16_t w)
     wmode_sync();
 }
 
-void vdp_ctrl16(uint16_t v) { ctrl16(v); }
+void vdp_ctrl16(uint16_t v) { TRACE_CALLER(); ctrl16(v); }
 
 /* a command as one long (move.l to the control port), the usual way the game sets an address: both
  * halves at once when no command is half-written, the first half is not a register write, and the VDP
  * is in mode 5; otherwise word by word, as the port takes them */
 void vdp_ctrl(uint32_t v)
 {
+    TRACE_CALLER();
     struct core *c = &core;
     if (!c->pending && (c->reg[1] & 4) && (v & 0xC00000F0u) == 0x40000000u) {   /* "write VRAM from here", no DMA: most of them */
         uint16_t hi = (uint16_t)((v & 3) << 14), a = (uint16_t)(hi | ((v >> 16) & 0x3FFF));

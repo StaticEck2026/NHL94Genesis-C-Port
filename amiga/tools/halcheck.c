@@ -109,6 +109,41 @@ static mdrt_vdp refv;
 static int bg_budget;                                     /* (HALCHECK_SKIP: the background work a pass not drawn may do) */
 static int bg_more(void) { return bg_budget-- > 0; }
 static unsigned long st_cell_bytes, st_tile_bytes, st_sat_bytes, st_hs_bytes;   /* this pass's VRAM bytes by what they are (HALCHECK_STATS) */
+/* HALCHECK_VTRACE=FROM,TO (a build with HAL_TRACE): over those frames, VRAM's bytes by the game's call
+ * site that set the address (hal_core.c: vdp_ctrl, vdp_ctrl16), by DMA or the data port, and by table;
+ * how many of them were the same as VRAM held already. Printed at the end, the call sites as addresses
+ * in the halcheck binary (addr2line -f -e build/amiga-tools/halcheck) */
+static long vt_frame, vt_from = -1, vt_to = -1;
+static int vt_block;                                      /* (in plat_vram_block: a DMA from the cartridge, as the Amiga takes it; the rest word by word) */
+#ifdef HAL_TRACE
+extern const void *hal_trace_caller, *hal_trace_up[2];
+extern int hal_trace_dma;
+static struct vt { const void *who, *up[2]; int dma, kind, blk; unsigned long bytes, same; } vt[512];
+static int nvt;
+static void vtrace(int kind, int same)
+{
+    if (vt_frame < vt_from || vt_frame > vt_to) return;
+    int i;
+    for (i = 0; i < nvt; i++) if (vt[i].who == hal_trace_caller && vt[i].blk == vt_block && vt[i].up[0] == hal_trace_up[0] && vt[i].up[1] == hal_trace_up[1] && vt[i].dma == hal_trace_dma && vt[i].kind == kind) break;
+    if (i == nvt) { if (nvt == 512) return; vt[nvt].blk = vt_block; vt[nvt].who = hal_trace_caller; vt[nvt].up[0] = hal_trace_up[0]; vt[nvt].up[1] = hal_trace_up[1]; vt[nvt].dma = hal_trace_dma; vt[nvt].kind = kind; nvt++; }
+    vt[i].bytes++;
+    vt[i].same += (unsigned long)same;
+}
+static int vt_cmp(const void *x, const void *y) { const struct vt *p = x, *q = y; return p->bytes < q->bytes ? 1 : p->bytes > q->bytes ? -1 : 0; }
+static void vtrace_print(void)
+{
+    if (vt_from < 0) return;
+    static const char *names[6] = { "sprite table", "h-scroll", "plane A", "plane B", "window", "tiles" };
+    long frames = vt_to - vt_from + 1;
+    qsort(vt, (size_t)nvt, sizeof vt[0], vt_cmp);
+    fprintf(stderr, "VTRACE frames %ld-%ld: bytes a frame, the same as before a frame, by call site\n", vt_from, vt_to);
+    for (int i = 0; i < nvt; i++)
+        fprintf(stderr, "VTRACE %p %p %p %s %-12s %8.1f %8.1f\n", vt[i].who, vt[i].up[0], vt[i].up[1], vt[i].dma ? (vt[i].blk ? "DMA-rom" : "DMA-ram") : "port", names[vt[i].kind], (double)vt[i].bytes / frames, (double)vt[i].same / frames);
+}
+#else
+static void vtrace(int kind, int same) { (void)kind; (void)same; }
+static void vtrace_print(void) {}
+#endif
 static void vput(uint16_t a, uint8_t b)
 {
     {                                                     /* which table the byte is in, by the layout registers now */
@@ -118,10 +153,14 @@ static void vput(uint16_t a, uint8_t b)
         uint32_t hs = (uint32_t)(core.reg[13] & 0x3F) << 10, sb = h40x ? (uint32_t)(core.reg[5] & 0x7E) << 9 : (uint32_t)(core.reg[5] & 0x7F) << 9;
         static const int cells[4] = { 32, 64, 32, 128 };
         uint32_t plane = (uint32_t)(cells[core.reg[16] & 3] * cells[(core.reg[16] >> 4) & 3] * 2);
-        if (a >= sb && a < sb + (h40x ? 0x280u : 0x200u)) st_sat_bytes++;
-        else if (a >= hs && a < hs + 0x380) st_hs_bytes++;
-        else if ((a >= ta && a < ta + plane) || (a >= tb && a < tb + plane) || (a >= tw && a < tw + 0x1000)) st_cell_bytes++;
-        else st_tile_bytes++;
+        int kind;
+        if (a >= sb && a < sb + (h40x ? 0x280u : 0x200u)) { st_sat_bytes++; kind = 0; }
+        else if (a >= hs && a < hs + 0x380) { st_hs_bytes++; kind = 1; }
+        else if (a >= ta && a < ta + plane) { st_cell_bytes++; kind = 2; }
+        else if (a >= tb && a < tb + plane) { st_cell_bytes++; kind = 3; }
+        else if (a >= tw && a < tw + 0x1000) { st_cell_bytes++; kind = 4; }
+        else { st_tile_bytes++; kind = 5; }
+        vtrace(kind, vram[a] == b);
     }
     vram[a] = b;
     int h40 = core.reg[12] & 0x81;
@@ -134,7 +173,7 @@ static unsigned long n_words, n_block_words, n_bytes, n_fill, n_cram, frame_vwor
 void plat_vram_byte(uint16_t a, uint8_t b) { intent_byte(a, b); disp_vram_byte(a, b); vput(a, b); n_bytes++; }
 uint8_t plat_vram_read(uint16_t a) { return vram[a]; }
 void plat_sprite_art(const uint32_t *tiles, const uint16_t *tw) { disp_sprite_art(tiles, tw); }
-void plat_vram_block(uint16_t a, const uint8_t *src, uint32_t words, uint32_t from) { intent_block(a, src, words); disp_vram_block(a, src, words, from); for (uint32_t k = 0; k < 2 * words; k++) vput((uint16_t)(a + k), src[k]); n_block_words += words; }
+void plat_vram_block(uint16_t a, const uint8_t *src, uint32_t words, uint32_t from) { intent_block(a, src, words); disp_vram_block(a, src, words, from); vt_block = from != ~0u; for (uint32_t k = 0; k < 2 * words; k++) vput((uint16_t)(a + k), src[k]); vt_block = 0; n_block_words += words; }
 void plat_vram_word(uint16_t a, uint16_t w) { intent_word(a, w); disp_vram_word(a, w); vput(a, (uint8_t)(w >> 8)); vput((uint16_t)(a + 1), (uint8_t)w); n_words++; }
 void plat_vram_long(uint16_t a, uint32_t v) { intent_long(a, v); disp_vram_long(a, v); for (int k = 0; k < 4; k++) vput((uint16_t)(a + k), (uint8_t)(v >> (24 - 8 * k))); n_words += 2; }
 void plat_vram_fill(uint16_t a, uint8_t b, uint32_t n, uint8_t step) { intent_fill(a, b, n, step); disp_vram_fill(a, b, n, step); n_fill += n; while (n--) { vput(a ^ 1, b); a = (uint16_t)(a + step); } }
@@ -362,6 +401,7 @@ static jmp_buf done;
 static int skipped;
 void plat_frame_done(long frame)
 {
+    vt_frame = frame + 1;
 #ifdef ROM_SEGMENTED
     segs_drop();                                          /* (HALCHECK_SEGS_DROP: the segments let go at each frame) */
 #endif
@@ -564,6 +604,7 @@ int main(int argc, char **argv_in)
     const char *volatile outpath = NULL, *volatile intentpath = NULL, *volatile planespath = NULL;
     volatile int nargs = argc;
     const char *volatile audiopath = NULL;
+    if (getenv("HALCHECK_VTRACE") && sscanf(getenv("HALCHECK_VTRACE"), "%ld,%ld", &vt_from, &vt_to) == 2) atexit(vtrace_print);
     while (nargs > 2 && (!strcmp(argv[1], "-o") || !strcmp(argv[1], "-i") || !strcmp(argv[1], "-p") || !strcmp(argv[1], "-a"))) {
         if (argv[1][1] == 'o') outpath = argv[2]; else if (argv[1][1] == 'i') intentpath = argv[2];
         else if (argv[1][1] == 'a') audiopath = argv[2]; else planespath = argv[2];

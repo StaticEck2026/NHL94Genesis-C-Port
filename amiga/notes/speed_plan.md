@@ -173,3 +173,28 @@ worse than `-O2`, kept.
 **Where the rest is:** the VDP layer (the game's DMAs, name-table cells, control port and VRAM words
 translated to the Amiga's planes) is about 20% of the match's profile; the pads about 0.7%, the Z80 and the
 music under 1%. A run moves about 1.7 million DMA words (about 140 a pass).
+
+## Step 1 of the VDP layer: what the game sends (2026-12-06)
+
+halcheck's VRAM trace (`HALCHECK_VTRACE=6000,11999`, a build with `-DHAL_TRACE -fno-omit-frame-pointer
+-fno-inline -no-pie`; the call sites by `addr2line`), records_game's match, bytes a frame:
+
+| Caller | How | Table | Bytes | Of them the same as before |
+|---|---|---|---|---|
+| DumpSprites2 | DMA from work RAM | the sprite table | 155 | 121 (78%) |
+| dodmalist | DMA from the cartridge | tiles | 119 | 41 |
+| DoDMApro | DMA from the cartridge | tiles | 60 | 24 |
+| setVram | the data port | tiles | 18 | 5 |
+| dodmalist | DMA from the cartridge | plane B | 11 | 4 |
+| DoDMApro | DMA from work RAM | tiles | 5 | 0 |
+| dobitmap, eraser, print_p, printsmall_p | the data port | planes B and the window | 13 | 8 |
+
+About 400 bytes a frame: not much, so the cost is per entry and per tile. In the match's profile (Amiga,
+dma_68k 5.5%): the sprite table's entries mirrored (compared, copied into the VRAM copy, the latched table
+and the sprite mirror, their tiles marked stale) about 1.5%, the cartridge's tiles (the planar cache, a
+compare, a copy) about 1%, the rest spread.
+
+Step 2 (the VRAM check may change, the owner's decision of 2026-12-06): the display takes the sprite table
+from the game's own buffer in work RAM, not through the DMA, and the cartridge's tiles that only sprites drawn
+from the cartridge's art name are noted, not converted; halcheck's VDP comparison leaves out what is no longer
+written there, work RAM still compared exactly.
