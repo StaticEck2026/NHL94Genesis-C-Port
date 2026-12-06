@@ -135,13 +135,16 @@ tail (p90 1.2 frames), and the picture rate is the open measure next to the spee
 | 3493466 | before (rebuilds made ahead, composed pictures drawn ahead) | 97.3% | 1,630 |
 | b72eab3 | plane A's background work reaches its lower rows | 96.7% | **2,323** |
 | f20563a | one mask row staged (and a_run timed: 5.4 raster lines a cell) | 96.5% | 2,321 |
-| df873c7 | a_run's counts once a line | 96.9% | 2,304 |
+| df873c7 | a_run's counts once a line (4.5 lines a cell) | 96.9% | 2,304 |
+| 96a02fb | Chip RAM runs copied in longs from 4 bytes (4.2 lines a cell) | 96.9% | 2,308 |
+| 43d0488 | plane A's cell rows in 68020 code, arow68.S (3.6 lines a cell) | **97.4%** | 2,309 |
 
 b72eab3 fixes a real fault: after the message bar's window moved, the background redraw of plane A asked for
 time after every row, empty ones included, and never reached the bottom rows, so 136 cells stayed waiting
 and most match passes were held back for the scene (5,476 of them; now 1,444). More pictures cost drawing
 time, hence the dip in speed. Plane A's cells are now the target: 25,994 cells in 117,827 raster lines (4.5
-lines a cell after df873c7, from 5.4), about 2.6% of the run. Next: a_run in 68020 code (D-16).
+lines a cell after df873c7, from 5.4), about 2.6% of the run. With 96a02fb and 43d0488: 26,728 cells in 97,423 lines,
+3.6 a cell, and the match draws 40% more pictures than before this round at a faster pace (97.4% against 97.3%).
 
 Note: `SHOW SKIP` without `TIME` reported 115 differing pictures in a 2,500-pass run; with `TIME` (the
 measured mode) A-DISPLAY-PLANES passes. That combination is to be looked at separately.
