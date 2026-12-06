@@ -4,7 +4,7 @@
  *   pad 1  the joystick in port 1 (the mouse port)
  *   pad 2  the four-player adapter's first joystick, pad 3 its second (4 Way Play)
  *
- *   joystick       fire 1 = B, fire 2 = A; C on Space or Return, Start on P (the keyboard)
+ *   joystick       fire 1 = B, fire 2 = A, both = Start; C on Space or Return, Start on P (the keyboard)
  *   CD32 pad       red = B, blue = C, yellow = A, green = A, play = Start
  *   keyboard       cursor keys; Z = A, X = B, C, Space or Return = C; P = Start; Esc quits
  *
@@ -159,6 +159,7 @@ uint16_t input_pad(int pad)
         } else {
             if (!(CIAA_PRA & (port ? 0x80 : 0x40))) b |= PAD_B;
             if (!(CREG(POTINP) & (port ? 0x4000 : 0x0400))) b |= PAD_A;
+            if ((b & (PAD_A | PAD_B)) == (PAD_A | PAD_B)) b = (uint16_t)((b & ~(PAD_A | PAD_B)) | PAD_START);   /* (both fires: Start, which a joystick lacks: the setup screen's way on) */
         }
         if (pad == input_cfg.keyboard) {                  /* the keyboard is pad 0 too (or pad 1) */
             if (keys[0x4C]) b |= PAD_UP;
