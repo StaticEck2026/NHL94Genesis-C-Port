@@ -285,6 +285,18 @@ void vid_copy(uint16_t words, uint16_t dst, uint16_t src)
     wmode_sync();
 }
 
+void vid_vscroll(int plane, uint16_t y)
+{
+    TRACE_CALLER();
+    struct core *c = &core;
+    c->pending = 0;
+    c->addr_hi = 0;
+    c->addr = (uint16_t)(2 * plane);
+    c->code = 0x05;
+    wmode_sync();
+    data16(y);
+}
+
 /* a command as one long (move.l to the control port), the usual way the game sets an address: both
  * halves at once when no command is half-written, the first half is not a register write, and the VDP
  * is in mode 5; otherwise word by word, as the port takes them */

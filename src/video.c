@@ -9,6 +9,7 @@
 #include <string.h>
 #include "display_strings_gen.h"
 #include "display_tables_gen.h"
+#include "vid.h"
 
 /* The sprite builders share three registers: a5 = the DMA list being filled (long source, word
  * length in words, word VRAM address per entry), a6 = the sprite attribute table being filled,
@@ -200,8 +201,7 @@ void SetScroll2(void)
 {
     Vmaddr((uint16_t)(g.VSCRLPM + 2));
     vdp_data(g.Hscroll);
-    vdp_ctrl(VSRAM_W + (2u << 16));
-    vdp_data(g.Vscroll);
+    vid_vscroll(1, g.Vscroll);
 }
 
 /* video94.asm:setvideo. Not vblank code: set up RAM for the vblank transfers. Called once per

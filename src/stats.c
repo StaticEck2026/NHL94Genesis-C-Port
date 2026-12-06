@@ -7,6 +7,7 @@
 #include "symbols_gen.h"
 #include "view.h"
 #include "stats_strings_gen.h"
+#include "vid.h"
 
 /* ---- the player stats list (Player Stats in the pause menu, Playoff Stats after a playoff game) */
 
@@ -121,8 +122,7 @@ void UpdateVertScrollReg(void)
 {
     uint16_t saved = g.disflags;
     g.disflags |= HI(dfng);
-    vdp_ctrl(VSRAM_W + (2u << 16));
-    vdp_data((uint16_t)(0xFFD0 + g.VertLineScrolling));
+    vid_vscroll(1, (uint16_t)(0xFFD0 + g.VertLineScrolling));
     g.disflags = saved;
 }
 
@@ -547,8 +547,7 @@ void UpdatePlayerListScroll(uint16_t v, struct Team *tm)
     }
     uint16_t saved = g.disflags;
     g.disflags |= HI(dfng);
-    vdp_ctrl(VSRAM_W + (2u << 16));
-    vdp_data((uint16_t)(0xFF90 + g.VertLineScrolling));
+    vid_vscroll(1, (uint16_t)(0xFF90 + g.VertLineScrolling));
     g.disflags = saved;
 }
 
@@ -739,8 +738,7 @@ void UpdateScoringScroll(uint16_t v)
     }
     uint16_t saved = g.disflags;
     g.disflags |= HI(dfng);
-    vdp_ctrl(VSRAM_W + (2u << 16));
-    vdp_data((uint16_t)(0xFFB0 + g.VertLineScrolling));
+    vid_vscroll(1, (uint16_t)(0xFFB0 + g.VertLineScrolling));
     g.disflags = saved;
 }
 
@@ -847,8 +845,7 @@ void UpdatePenaltyScroll(uint16_t v)
     }
     uint16_t saved = g.disflags;
     g.disflags |= HI(dfng);
-    vdp_ctrl(VSRAM_W + (2u << 16));
-    vdp_data((uint16_t)(0xFFB0 + g.VertLineScrolling));
+    vid_vscroll(1, (uint16_t)(0xFFB0 + g.VertLineScrolling));
     g.disflags = saved;
 }
 
@@ -1001,8 +998,7 @@ void SetStatsListScrollReg(void)
 {
     uint16_t saved = g.disflags;
     g.disflags |= HI(dfng);
-    vdp_ctrl(VSRAM_W + (2u << 16));
-    vdp_data((uint16_t)(0xFF98 + g.VertLineScrolling));
+    vid_vscroll(1, (uint16_t)(0xFF98 + g.VertLineScrolling));
     g.disflags = saved;
 }
 

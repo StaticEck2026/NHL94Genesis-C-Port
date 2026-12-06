@@ -13,4 +13,5 @@ void vid_fill(uint16_t vram, uint16_t pairs, uint32_t pair);    /* pairs of word
 void vid_palette_set(int i, uint16_t colour);                   /* colour RAM entry i (0-63) */
 uint16_t vid_palette_get(int i);
 void vid_palette_all(void);                                     /* all 64 of palfadenew, as CopyPaletteToCRAM */
+void vid_vscroll(int plane, uint16_t y);                        /* a plane's (A 0, B 1) whole-screen vertical scroll */
 #endif

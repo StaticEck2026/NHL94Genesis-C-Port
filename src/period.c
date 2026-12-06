@@ -9,6 +9,7 @@
 #include "symbols_gen.h"
 #include "view.h"
 #include "period_strings_gen.h"
+#include "vid.h"
 
 #define PFLAG(o, b) ((o)->pflags & (1 << (b)))
 
@@ -296,8 +297,7 @@ void SetStatScroll(void)
 {
     uint16_t saved = g.disflags;
     g.disflags |= HI(dfng);
-    vdp_ctrl(VSRAM_W + (2u << 16));
-    vdp_data((uint16_t)(0xFFB0 + g.VertLineScrolling));
+    vid_vscroll(1, (uint16_t)(0xFFB0 + g.VertLineScrolling));
     g.disflags = saved;
 }
 

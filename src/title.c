@@ -5,6 +5,7 @@
 #include "rom.h"
 #include "symbols_gen.h"
 #include "title_strings_gen.h"
+#include "vid.h"
 
 struct Picture { uint32_t pal, map, tiles; uint16_t w, h; };
 static struct Picture picture(uint32_t img)
@@ -139,8 +140,7 @@ void VBlank_TitleScreen(void)
 {
     if (!(g.disflags & HI(dfng))) {
         DoDMA(RAM_BASE + RAM_OFF_SortCords, 0x1C0, g.VSCRLPM);
-        vdp_ctrl(VSRAM_W);
-        vdp_data(g.Vscroll);
+        vid_vscroll(0, g.Vscroll);
         if (g.Sattsize) {
             uint16_t n = g.Sattsize;
             g.Sattsize = 0;

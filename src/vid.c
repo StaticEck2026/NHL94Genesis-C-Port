@@ -68,3 +68,9 @@ __attribute__((weak)) void vid_palette_all(void)
     vdp_ctrl(CRAM_W);
     for (int i = 0; i < 0x40; i += 2) vdp_data32((uint32_t)g.palfadenew[i] << 16 | g.palfadenew[i + 1]);
 }
+
+__attribute__((weak)) void vid_vscroll(int plane, uint16_t y)
+{
+    vdp_ctrl(VSRAM_W + ((uint32_t)(2 * plane) << 16));
+    vdp_data(y);
+}
