@@ -1255,9 +1255,15 @@ void obj_update(void)
     }
     PHASE(0);
     memset(cpu_line, 0, sizeof cpu_line);
-    sprite_list();
-    spr_invalidate();
-    spr_prebuild(0);                                       /* (the blitter is idle still: nothing of this pass queued) */
+    {
+        uint32_t s0 = obj_clock ? obj_clock() : 0;
+        sprite_list();
+        uint32_t s1 = obj_clock ? obj_clock() : 0;
+        spr_invalidate();
+        uint32_t s2 = obj_clock ? obj_clock() : 0;
+        spr_prebuild(0);                                   /* (the blitter is idle still: nothing of this pass queued) */
+        if (obj_clock) { uint32_t s3 = obj_clock(); obj.t_slist += s1 - s0; obj.t_sinval += s2 - s1; obj.t_sbuild += s3 - s2; }
+    }
     PHASE(2);
     int b = obj.shown ^ 1;
     uint8_t *buf = obj.buf[b];
@@ -1291,9 +1297,12 @@ void obj_update(void)
     if (!stay) { nadone[b] = 0; abox[b].on = 0; }
     ndone[b] = nchg[b] = full[b] = 0;
     PHASE(1);
-    if (stay)
+    if (stay) {
+        uint32_t m0 = obj_clock ? obj_clock() : 0;
         for (int i = 0; i < nsp; i++)
             mark_lines(rows, sp[i].y, sp[i].y + sp[i].h, sp[i].x, sp[i].x + sp[i].w);
+        if (obj_clock) obj.t_smarks += obj_clock() - m0;
+    }
     /* the painter's order: A low, sprites low, the rink's high pixels again, A high, sprites high */
     PHASE(2);
     op_a(buf, b, a_lo_m, a_lo, a_row_lo, rows, a_y0[0], a_y1[0]);
