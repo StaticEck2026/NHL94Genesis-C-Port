@@ -343,11 +343,12 @@ void plat_frame_done(long frame)
          * (what it changed is drawn with the next pass drawn). The next pass is due a vblank after this
          * one, or as many as its logic took (a long pass is the game's own time, as on the cartridge) */
         ULONG next_due = 0;
+        int why = 0;                                      /* (TIME: why a pass was not drawn, in NAME.drw: 1 behind, 2 the guess, 3 passed over, 4 the rink's cells, 5 drawn ahead) */
         if (K->skip) {
             ULONG T = (ULONG)screen_frame_lines(), f = (t1 - t_lines + T - 1) / T;
             next_due = due + (f ? f : 1);
             ideal_ticks += f ? f : 1;
-            if (clock_now() >= next_due) { drawn = 0; R->und_behind++; }
+            if (clock_now() >= next_due) { drawn = 0; R->und_behind++; why = 1; }
             /* nor one whose drawing would put the game more than the pacing's allowance behind: the
              * median of the last eight pictures' drawing (of this kind: the scrolled scene or the composed
              * picture) as its guess; after 16 passes not drawn, one is drawn all the same */
@@ -364,20 +365,20 @@ void plat_frame_done(long frame)
                         for (int b = a + 1; b < 8; b++) if (v8[b] > v8[a]) { ULONG x = v8[a]; v8[a] = v8[b]; v8[b] = x; }
                     est = v8[EST_RANK - 1]; (void)top;
                 }
-                if (clock_now() + (est + T - 1) / T > next_due + 1) { drawn = 0; R->und_est++; }
+                if (clock_now() + (est + T - 1) / T > next_due + 1) { drawn = 0; R->und_est++; why = 2; }
             }
         }
         int passing = K->play && hal_skipping;            /* (PLAY: a screen the game lets the port pass over, the EA Sports screen: run at once, undrawn) */
-        if (passing) drawn = 0;
+        if (passing) { drawn = 0; why = 3; }
         int objmode = obj_chip && obj_scene();
         /* a pass whose picture would wait on many of the rink's cells (the game writing much of the rink
          * again, a window's move) is not drawn: the cells are made while the pass has time, over the
          * passes that follow if need be, the last picture staying up (disp_obj.c obj_pending) */
         if (drawn && K->skip && objmode) {
             int pend = obj_pending();
-            if (pend > OBJ_HEAVY) { drawn = 0; R->deferred++; if (pend == 0x7FFF) R->und_rebuild++; else { R->und_cells += pend; if (pend > R->und_cells_max) R->und_cells_max = pend; } }
+            if (pend > OBJ_HEAVY) { drawn = 0; why = 4; R->deferred++; if (pend == 0x7FFF) R->und_rebuild++; else { R->und_cells += pend; if (pend > R->und_cells_max) R->und_cells_max = pend; } }
         }
-        if (drawn && K->skip && !objmode && undrawn_run < 60 && draw_pending() > DRAW_HEAVY) { drawn = 0; R->deferred++; R->und_ahead++; }   /* (at most a second: then drawn whole) */
+        if (drawn && K->skip && !objmode && undrawn_run < 60 && draw_pending() > DRAW_HEAVY) { drawn = 0; why = 5; R->deferred++; R->und_ahead++; }   /* (at most a second: then drawn whole) */
         static uint32_t draw_waits;                       /* (the blitter waits inside the drawing, against those of the check after it) */
         uint32_t w0 = blit_wait_time;
         if (!drawn) {                                     /* (a pass not drawn: its time left goes to the next picture's work, the rink's cells and plane A's) */
@@ -421,7 +422,7 @@ void plat_frame_done(long frame)
         if (times && frame <= frames_wanted) {
             ULONG l = t1 - t_lines, dl = t2 - t1;
             times[2 * (frame - 1)] = (uint16_t)(l > 0xFFFF ? 0xFFFF : l);
-            times[2 * (frame - 1) + 1] = (uint16_t)((dl > 0x3FFF ? 0x3FFF : dl) | (drawn ? 0x8000u : 0) | (drawn && forced ? 0x4000u : 0));   /* (bit 15: drawn; bit 14: drawn after 16 not drawn) */
+            times[2 * (frame - 1) + 1] = (uint16_t)((drawn ? (dl > 0x3FFF ? 0x3FFF : dl) : (ULONG)why << 8 | (dl > 0xFF ? 0xFF : dl)) | (drawn ? 0x8000u : 0) | (drawn && forced ? 0x4000u : 0));   /* (bit 15: drawn; bit 14: drawn after 16 not drawn) */
         }
         if (frame > 1) {
             R->draw_sum += (unsigned long long)draw_us;
