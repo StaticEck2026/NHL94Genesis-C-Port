@@ -137,7 +137,8 @@ tail (p90 1.2 frames), and the picture rate is the open measure next to the spee
 | f20563a | one mask row staged (and a_run timed: 5.4 raster lines a cell) | 96.5% | 2,321 |
 | df873c7 | a_run's counts once a line (4.5 lines a cell) | 96.9% | 2,304 |
 | 96a02fb | Chip RAM runs copied in longs from 4 bytes (4.2 lines a cell) | 96.9% | 2,308 |
-| 43d0488 | plane A's cell rows in 68020 code, arow68.S (3.6 lines a cell) | **97.4%** | 2,309 |
+| 43d0488 | plane A's cell rows in 68020 code, arow68.S (3.6 lines a cell) | 97.4% | 2,309 |
+| 73dda14 | a sprite's image: each tile looked up once a band of 8 rows, not every row | **97.8%** | **2,567** |
 
 b72eab3 fixes a real fault: after the message bar's window moved, the background redraw of plane A asked for
 time after every row, empty ones included, and never reached the bottom rows, so 136 cells stayed waiting
@@ -148,3 +149,8 @@ lines a cell after df873c7, from 5.4), about 2.6% of the run. With 96a02fb and 4
 
 Note: `SHOW SKIP` without `TIME` reported 115 differing pictures in a 2,500-pass run; with `TIME` (the
 measured mode) A-DISPLAY-PLANES passes. That combination is to be looked at separately.
+
+Profiling note: prof.c samples on a copper interrupt at 30 fixed raster lines a frame, and the passes are
+paced to the vblank, so code that runs at the same point of every pass is over- or under-counted (ctrl16:
+3.9% of the match's samples for about 13 calls a pass, bunched at its entry and after its call into
+dma_68k). Read per-function shares of the VDP port path with care; the sample lines should be varied.
