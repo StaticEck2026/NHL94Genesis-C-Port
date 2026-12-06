@@ -161,3 +161,15 @@ ctrl16's share is real and not yet explained (about 14 calls a pass on the host)
 (40caeed, reverted) adds clock reads that cost as much as what they time; a playtest without the scene's
 and blitter's statistics clocks (NO_STAT_CLOCKS) ran the same, 98.0% and 2,604 passes drawn, so those
 clocks cost nothing measurable (PLAY goes without them since e189061).
+
+**The sprite phase by part** (49d5d78, a drawn pass of the scene: 32 raster lines): the list 10.2, the images
+built 7.6 (0.6 a pass, 12 lines each), the lines marked for plane A 4.2, the cache's marks 1.8. The list is
+about 1.9% of the run: a 68020 list would win about 1%.
+
+**Compiler settings:** `-O3` does not link (elf2hunk: an address past every section). `-Os` (9% smaller):
+97.2%, 1,975 match passes drawn, the logic slower (the cartridge's pace 14,439 vblanks against 13,939):
+worse than `-O2`, kept.
+
+**Where the rest is:** the VDP layer (the game's DMAs, name-table cells, control port and VRAM words
+translated to the Amiga's planes) is about 20% of the match's profile; the pads about 0.7%, the Z80 and the
+music under 1%. A run moves about 1.7 million DMA words (about 140 a pass).
