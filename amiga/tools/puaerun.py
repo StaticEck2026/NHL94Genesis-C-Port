@@ -69,7 +69,7 @@ class PuaeCore(retro.Core):
 OPTIONS = {
     'puae_model': 'A1200OG',
     'puae_kickstart': 'kick39106.A1200',
-    'puae_cpu_model': '68020',
+    'puae_cpu_model': os.environ.get('PUAE_CPU', '68020'),   # (PUAE_CPU=68060: the program on another CPU)
     'puae_cpu_compatibility': 'exact',
     'puae_cpu_multiplier': '4',
     'puae_cpu_throttle': '0.0',
