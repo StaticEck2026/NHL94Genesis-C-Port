@@ -23,7 +23,7 @@ struct paula_voice paula[4];
 #define PAULA_CLOCK 3579545u                              /* Paula's (NTSC) */
 #define PATCHES 256
 static uint8_t *chip, *chip_end, *chip_next;
-static int8_t *patch_wave[PATCHES][5];                    /* lengths 128, 64, 32, 16, 8 */
+static int8_t *patch_wave[PATCHES];                       /* fmpatch.c's tables: 1024, 512, ... 16 samples, two periods each */
 static int8_t *square, *noise, *silence;
 
 struct fm { int on, patch, att, env, phase, voice; uint16_t a4a0; uint32_t age; uint16_t pitch_for, per; int k; };   /* (the pitch worked out for a4a0 pitch_for) */
@@ -76,19 +76,40 @@ static const uint8_t *patch_bytes(int idx)              /* (fm_instrument_patche
     return b;
 }
 
-static const int8_t *pack_wave;                          /* the asset pack's patches rendered already (pack.h WAVE), or NULL */
-void sound_waves(const int8_t *w) { pack_wave = w; }
+void sound_waves(const int8_t *w) { (void)w; }          /* (the asset pack's short waveforms: no longer used) */
 
+static int8_t *store(int idx, const int8_t *tables)
+{
+    int8_t *w = alloc(FM_TABLES_BYTES);
+    if (!w) return 0;
+    memcpy(w, tables, FM_TABLES_BYTES);
+    patch_wave[idx] = w;
+    return w;
+}
 static int8_t *wave(int idx, int k)
 {
-    if (!patch_wave[idx][0]) {
-        int8_t *w = alloc(128 + 64 + 32 + 16 + 8);
-        if (!w) return silence;
-        int8_t *p = w;
-        if (pack_wave) memcpy(w, pack_wave + idx * (128 + 64 + 32 + 16 + 8), 128 + 64 + 32 + 16 + 8);   /* (rendered by the pack's maker: the same function) */
-        for (int j = 0; j < 5; j++) { if (!pack_wave) fm_render(patch_bytes(idx), 128 >> j, p); patch_wave[idx][j] = p; p += 128 >> j; }
+    if (!patch_wave[idx]) {                               /* (made before the key on reaches the voices, sound_prepare: here only after the cache started again) */
+        static int8_t t[FM_TABLES_BYTES];
+        fm_render_tables(patch_bytes(idx), t);
+        if (!store(idx, t)) return silence;
     }
-    return patch_wave[idx][k];
+    int8_t *w = patch_wave[idx];
+    for (int j = 0; j < k; j++) w += 1024 >> j;
+    return w;
+}
+/* the patches a command sets, made now (where the game is), not when the voices take them */
+void sound_prepare(const uint8_t *z, void (*lock)(int))
+{
+    for (int e = 0; e < 7; e++) {
+        if (e == 3 || !(z[0x06] >> e & 1)) continue;
+        int idx = z[0x1C + e];
+        if (patch_wave[idx]) continue;
+        static int8_t t[FM_TABLES_BYTES];
+        fm_render_tables(patch_bytes(idx), t);
+        if (lock) lock(1);
+        if (!patch_wave[idx]) store(idx, t);
+        if (lock) lock(0);
+    }
 }
 
 /* the waveform length and Paula's period for a channel's block and F-number (64-bit divisions: done
@@ -99,13 +120,13 @@ static void fm_pitch(uint16_t a4a0, int *k, uint16_t *per)
     if (!fnum) { *k = 0; *per = 65535; return; }
     /* the base frequency f = fnum 2^(block-1) FM_CLOCK / (144 2^20); two periods in L samples: the
      * rate is f L / 2, and the period PAULA_CLOCK / rate */
-    for (int j = 0; j < 5; j++) {
-        uint32_t L = 128u >> j;
+    for (int j = 0; j < FM_TABLES; j++) {
+        uint32_t L = 1024u >> j;
         uint64_t num = (uint64_t)PAULA_CLOCK * 2u * 144u * (1u << 20);
         uint64_t den = (uint64_t)fnum * FM_CLOCK * L;
         if (block) den <<= (block - 1); else num <<= 1;
         uint64_t p = num / den;
-        if (p >= 124 || j == 4) { *k = j; *per = (uint16_t)(p > 65535 ? 65535 : p < 124 ? 124 : p); return; }
+        if (p >= 124 || j == FM_TABLES - 1) { *k = j; *per = (uint16_t)(p > 65535 ? 65535 : p < 124 ? 124 : p); return; }
     }
 }
 
@@ -149,15 +170,15 @@ static void fm_envelope(struct fm *c)
 
 /* a sample from a 24-bit cartridge address through the volume table, to its end (the table gives 0)
  * -> its bytes, signed, in sample memory */
-static const int8_t *pcm_take(uint32_t addr, uint32_t *len)
+static const int8_t *pcm_take(const uint8_t *z, uint32_t addr, uint32_t *len)
 {
-    const uint8_t *tab = z80 + ((uint32_t)z80[0x83] << 8 & 0x1F00);
+    const uint8_t *tab = z + ((uint32_t)z[0x83] << 8 & 0x1F00);
     uint32_t n = 0;
     while (addr + n < 0x100000u && n < 0x1FFF0u && tab[rom_ptr(addr + n)[0]]) n++;
     n &= ~1u;
     if (n < 2) { *len = 4; return silence; }
     int8_t *s = alloc(n);
-    if (!s) { chip_next = chip + (32 + 4096 + 4) ; memset(patch_wave, 0, sizeof patch_wave); s = alloc(n); }   /* (full: the cache starts again) */
+    if (!s) { chip_next = chip + (32 + 4096 + 4) ; memset(patch_wave, 0, sizeof patch_wave); s = alloc(n); }   /* (the patches made again as they are played) */   /* (full: the cache starts again) */
     if (!s) { *len = 4; return silence; }
     for (uint32_t i = 0; i < n; i++) s[i] = (int8_t)(tab[rom_ptr(addr + i)[0]] - 128);
     *len = n;
@@ -175,18 +196,33 @@ static uint16_t pcm_period(uint8_t rate)
     return (uint16_t)(per < 124 ? 124 : per > 65535 ? 65535 : per);
 }
 
-void sound_restart(const uint8_t *z)
+/* a restart in two halves: its samples taken (sample memory: where the game is) and played (where the
+ * voices are: amiga/host/sndq.c, on the timer) */
+void sound_restart_take(const uint8_t *z, struct pcm_rec *r)
 {
-    z80 = z;
     uint32_t a = (uint32_t)z[0x23] << 16 | (uint32_t)z[0x24] << 8 | z[0x25];
     uint32_t e = (uint32_t)z[0x26] << 16 | (uint32_t)z[0x27] << 8 | z[0x28];
-    pcm.start = pcm_take(a & 0xFFFFF, &pcm.start_len);
-    pcm.loop = pcm_take(e & 0xFFFFF, &pcm.loop_len);
-    pcm.per = pcm_period(z[0x8E]);
+    r->start = pcm_take(z, a & 0xFFFFF, &r->start_len);
+    r->loop = pcm_take(z, e & 0xFFFFF, &r->loop_len);
+    r->per = pcm_period(z[0x8E]);
+}
+void sound_restart_apply(const struct pcm_rec *r)
+{
+    pcm.start = r->start; pcm.start_len = r->start_len;
+    pcm.loop = r->loop; pcm.loop_len = r->loop_len;
+    pcm.per = r->per;
     pcm.on = 1;
     pcm.fresh = 1;
     pcm.held = 0;
 }
+void sound_restart(const uint8_t *z)
+{
+    struct pcm_rec r;
+    z80 = z;
+    sound_restart_take(z, &r);
+    sound_restart_apply(&r);
+}
+void sound_use(const uint8_t *z) { z80 = z; }
 
 void sound_reset(int running) { if (!running) pcm.on = 0; }
 
@@ -274,15 +310,15 @@ void sound_frame(void)
             int k; uint16_t per;
             fm_pitch_of(c, &k, &per);
             paula[v].ptr = paula[v].loop = wave(c->patch, k);
-            paula[v].len = paula[v].loop_len = 128u >> k;
+            paula[v].len = paula[v].loop_len = 1024u >> k;
             paula[v].per = per;
             paula[v].restart = 1;
         } else if (c->voice >= 0) {
             int k; uint16_t per;
             fm_pitch_of(c, &k, &per);
-            if (paula[c->voice].len != (128u >> k)) {     /* (into another octave's waveform) */
+            if (paula[c->voice].len != (1024u >> k)) {     /* (into another octave's waveform) */
                 paula[c->voice].ptr = paula[c->voice].loop = wave(c->patch, k);
-                paula[c->voice].len = paula[c->voice].loop_len = 128u >> k;
+                paula[c->voice].len = paula[c->voice].loop_len = 1024u >> k;
                 paula[c->voice].restart = 1;
             }
             paula[c->voice].per = per;

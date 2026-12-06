@@ -40,6 +40,7 @@
 #include "inflate.h"
 #include "romseg_gen.h"
 #include "symbols_gen.h"
+#include "sndq.h"
 
 const char nhl94vfy_vertag[] __attribute__((used)) = "\0$VER: NHL94VFY " NHL94AGA_VERSION " (" NHL94AGA_DATE ") " NHL94AGA_COMMIT;
 
@@ -452,7 +453,8 @@ void plat_frame_done(long frame)
             blit_when_done(screen_commit);
         }
         else { blit_wait(); screen_present(); }
-        if (sound_on) { sound_frame(); audio_apply(); }
+        if (sndq_on()) sndq_end(due, core.z80[0x8E]);   /* (N4a: played by the timer, LATENCY vblanks after the pass's own) */
+        else if (sound_on) { sound_frame(); audio_apply(); }
         screen_dbg[5] = 3;
         if (K->skip && passing) due = clock_now();        /* (no wait: the game's time there is not shown) */
         else if (K->skip) {
@@ -521,10 +523,10 @@ void plat_sprite_art(const uint32_t *tiles, const uint16_t *tw) { disp_sprite_ar
 void plat_reg(int r, uint8_t v) { if (show_on) disp_reg(r, v); if (intent_on) intent_reg(r, v); }
 /* the sound requests: with SHOW (and PLAY) to the sound backend (sound.c, Paula); with AUDIO into
  * the pass's hash (sndcmd.h) */
-void plat_sound_command(const uint8_t *z) { if (sound_on) sound_command(z); if (K->audio) sndcmd_command(z); }
-void plat_sound_restart(const uint8_t *z) { if (sound_on) sound_restart(z); if (K->audio) sndcmd_restart(z); }
-void plat_sound_reset(int running) { if (sound_on) sound_reset(running); if (K->audio) sndcmd_reset(running); }
-void plat_psg(uint8_t v) { if (sound_on) sound_psg(v); if (K->audio) sndcmd_psg(v); }
+void plat_sound_command(const uint8_t *z) { if (sndq_on()) sndq_command(z); else if (sound_on) sound_command(z); if (K->audio) sndcmd_command(z); }
+void plat_sound_restart(const uint8_t *z) { if (sndq_on()) sndq_restart(z); else if (sound_on) sound_restart(z); if (K->audio) sndcmd_restart(z); }
+void plat_sound_reset(int running) { if (sndq_on()) sndq_reset(running); else if (sound_on) sound_reset(running); if (K->audio) sndcmd_reset(running); }
+void plat_psg(uint8_t v) { if (sndq_on()) sndq_psg(v); else if (sound_on) sound_psg(v); if (K->audio) sndcmd_psg(v); }
 
 static void stopped(const char *why) { (void)why; R->aborted = 2; longjmp(stop, 1); }
 static int log_if_taken(const char *s) { if (!machine_taken) return 0; logs(s); return 1; }   /* (fprintf and the rest while the machine is taken: to the log) */
@@ -706,6 +708,7 @@ static void run_one(void)
             logf_("%s: pacing: the vblank %lu.%03lu Hz, the Genesis %lu.%03lu Hz, %ld ppm: %s\n", t->name, mhz / 1000, mhz % 1000,
                   pace_genesis_mhz() / 1000, pace_genesis_mhz() % 1000, ppm, lock ? "beam-locked" : "paced by CIA-B timer A");
             if (lock) { pace_stop(); paced = 0; }
+            if (paced && sound_on) sndq_start();
         }
         due_set = 0;
         last_vb = vb_count;
@@ -720,6 +723,7 @@ static void run_one(void)
         if (K->dbg) K->dbg[5] = 10;
         blit_async(0);
         if (K->play) input_stop();
+        sndq_stop();
         pace_stop();
         screen_close();
         pace_release();

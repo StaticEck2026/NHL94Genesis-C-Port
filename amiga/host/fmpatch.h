@@ -18,3 +18,7 @@ int fm_is_carrier(int alg, int op);
  * the others' rate) in `len` samples (a power of two, 8 to 256), signed 8-bit, the carriers at full
  * level and the modulators at their own total level. -> its peak (0 when the patch is silent) */
 int fm_render(const uint8_t *patch, int len, int8_t *out);
+#define FM_HI 2048                                        /* (the points of two periods rendered first) */
+#define FM_TABLES 7                                       /* 1024, 512, 256, 128, 64, 32, 16 samples (two periods each) */
+#define FM_TABLES_BYTES (1024 + 512 + 256 + 128 + 64 + 32 + 16)
+int fm_render_tables(const uint8_t *patch, int8_t *out);  /* -> the peak (0: silent) */

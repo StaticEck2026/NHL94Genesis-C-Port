@@ -109,6 +109,9 @@ pace_handler:
 	btst	#0,%d0
 	beq.s	.Lpcnone
 	addq.l	#1,pace_count
+	movem.l	%a0-%a1,-(%sp)			/* the sound of the frame due (sndq.c: C, d0-d1/a0-a1 its scratch) */
+	jsr	sndq_tick
+	movem.l	(%sp)+,%a0-%a1
 	move.w	pace_acc,%d0
 	add.w	pace_frac,%d0
 	scs	%d1
