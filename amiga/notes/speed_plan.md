@@ -157,4 +157,7 @@ Profiling note: prof.c samples on a copper interrupt at 30 fixed raster lines a 
 paced to the vblank, so code that runs at the same point of every pass is over- or under-counted (ctrl16:
 3.9% of the match's samples for about 13 calls a pass, bunched at its entry and after its call into
 dma_68k). abbcede moves the sample lines over the whole frame; the profile came out much the same, so
-ctrl16's share is real and not yet explained (about 14 calls a pass on the host).
+ctrl16's share is real and not yet explained (about 14 calls a pass on the host). Timing it from inside
+(40caeed, reverted) adds clock reads that cost as much as what they time; a playtest without the scene's
+and blitter's statistics clocks (NO_STAT_CLOCKS) ran the same, 98.0% and 2,604 passes drawn, so those
+clocks cost nothing measurable (PLAY goes without them since e189061).
