@@ -41,6 +41,7 @@
 #include "romseg_gen.h"
 #include "symbols_gen.h"
 #include "sndq.h"
+#include "mix.h"
 
 const char nhl94vfy_vertag[] __attribute__((used)) = "\0$VER: NHL94VFY " NHL94AGA_VERSION " (" NHL94AGA_DATE ") " NHL94AGA_COMMIT;
 
@@ -693,7 +694,7 @@ static void run_one(void)
         snd_chip = (UBYTE *)CALL(SysBase, LVO_AllocMem, REG(D0, snd_bytes), REG(D1, MEMF_CHIP | MEMF_CLEAR));
         sound_on = snd_chip && sound_start(snd_chip, snd_bytes, K->rom);
         sound_waves(K->waves);
-        if (sound_on) audio_start();
+        if (sound_on) { audio_start(); mix_start(); }
         times = K->play ? NULL : malloc((size_t)frames_wanted * 4);
         if (times) memset(times, 0, (size_t)frames_wanted * 4);
         show_on = 1;
@@ -732,7 +733,7 @@ static void run_one(void)
         machine_taken = 0;
         if (K->dbg) K->dbg[5] = 17;
         if (K->dbg) K->dbg[5] = 14;   /* (after the save RAM) */
-        if (sound_on) audio_stop();
+        if (sound_on) { mix_stop(); audio_stop(); }
         sound_on = 0;
         if (K->dbg) K->dbg[5] = 15;
         if (snd_chip) CALL(SysBase, LVO_FreeMem, REG(A1, snd_chip), REG(D0, snd_bytes));
@@ -781,6 +782,8 @@ static void run_one(void)
             logf_("%s: pace: %ld passes took %lu Genesis vblanks; the cartridge's pace (a vblank a pass, or the pass's own logic time) %lu: the game ran at %lu.%lu%% of its speed\n",
                   t->name, R->frames, took, ideal_ticks, took ? ideal_ticks * 100u / took : 0, took ? (ideal_ticks * 1000u / took) % 10 : 0);
         }
+        if (mix_blocks) logf_("%s: sound: the mix's blocks %lu, voices summed in them %lu (%lu.%02lu a block)\n", t->name, mix_blocks, mix_voice_blocks,
+                              mix_voice_blocks / mix_blocks, mix_voice_blocks * 100 / mix_blocks % 100);
         if (obj.updates) logf_("%s: SHOW: the scrolled scene by phase, raster lines a pass: changes %lu, restores %lu, sprite list %lu, low layers %lu, high layers %lu, CPU lines %lu\n", t->name,
                                (unsigned long)(obj.ph[0] / obj.updates), (unsigned long)(obj.ph[1] / obj.updates), (unsigned long)(obj.ph[2] / obj.updates),
                                (unsigned long)(obj.ph[3] / obj.updates), (unsigned long)(obj.ph[4] / obj.updates), (unsigned long)(obj.ph[5] / obj.updates));

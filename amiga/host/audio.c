@@ -1,4 +1,4 @@
-/* sound.c's voices onto Paula: see audio.h. A voice to start again: its DMA off, two raster lines for
+/* sound.c's voices onto Paula (all but PAULA_MIX, mix.c's): see audio.h. A voice to start again: its DMA off, two raster lines for
  * Paula to let go, its first block's pointer and length, the DMA on, two more lines for Paula to take
  * them, then the block it repeats after (Paula takes the location and length again each time a block
  * ends). Otherwise only the period and the volume change. */
@@ -28,7 +28,7 @@ void audio_start(void)
 void audio_apply(void)
 {
     UWORD restart = 0;
-    for (int v = 0; v < 4; v++) if (paula[v].restart && paula[v].ptr) restart |= (UWORD)(1 << v);
+    for (int v = 0; v < 4; v++) if (v != PAULA_MIX && paula[v].restart && paula[v].ptr) restart |= (UWORD)(1 << v);
     if (restart) {
         CREG(DMACON) = restart;
         lines(2);
@@ -46,6 +46,7 @@ void audio_apply(void)
             }
     }
     for (int v = 0; v < 4; v++) {
+        if (v == PAULA_MIX) continue;                     /* (mix.c's) */
         CREG(AUD0PER + 16 * v) = paula[v].per ? paula[v].per : 124;
         CREG(AUD0VOL + 16 * v) = paula[v].vol > 64 ? 64 : paula[v].vol;
     }

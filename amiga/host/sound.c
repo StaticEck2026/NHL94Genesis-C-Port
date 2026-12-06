@@ -10,14 +10,19 @@
  * bytes; the rate byte sets the period.
  * PSG (three square channels and noise): square waves and a noise loop.
  * Voices (D-3, the starting rule): PCM keeps channel 3 while it plays; the newest FM key ons, then the
- * PSG's audible channels, take the others; a key on takes the quietest voice when none is free. */
+ * PSG's audible channels, take the others; a key on takes the quietest voice when none is free.
+ * N4c: channel 2 plays mix.c's sum of four more voices (4-7), taken only when channels 0, 1 and 3 are
+ * busy: the game wants up to seven at once (halcheck HALCHECK_VOICES: more than four in 3-23% of
+ * passes), so none is cut. */
 #include <string.h>
 #include "sound.h"
 #include "cart.h"
 #include "fmpatch.h"
 #include "fmtab.h"
 
-struct paula_voice paula[4];
+struct paula_voice paula[SOUND_VOICES];
+int8_t *sound_mix_buf;
+static uint8_t *chip_keep;                                /* (the cache starts again after the fixed waveforms) */
 
 #define FM_CLOCK 7670453u                                 /* the YM2612's clock (NTSC) */
 #define PAULA_CLOCK 3579545u                              /* Paula's (NTSC) */
@@ -53,10 +58,13 @@ int sound_start(uint8_t *c, uint32_t bytes, const uint8_t *r)
     for (int i = 0; i < 7; i++) fm[i].voice = -1;
     for (int i = 0; i < 4; i++) { psg.voice[i] = -1; psg.att[i] = 15; }
     pcm.voice = -1;
+    sound_mix_buf = alloc(2 * MIX_BLOCK);
     square = alloc(32);
     noise = alloc(4096);
     silence = alloc(4);
-    if (!square || !noise || !silence) return 0;
+    if (!sound_mix_buf || !square || !noise || !silence) return 0;
+    chip_keep = chip_next;
+    memset(sound_mix_buf, 0, 2 * MIX_BLOCK);
     for (int i = 0; i < 32; i++) square[i] = (int8_t)(i < 16 ? 100 : -100);
     uint32_t lfsr = 0x8001;
     for (int i = 0; i < 4096; i++) { lfsr = (lfsr >> 1) ^ (-(lfsr & 1) & 0xB400u); noise[i] = (int8_t)((lfsr & 1) ? 90 : -90); }
@@ -178,7 +186,7 @@ static const int8_t *pcm_take(const uint8_t *z, uint32_t addr, uint32_t *len)
     n &= ~1u;
     if (n < 2) { *len = 4; return silence; }
     int8_t *s = alloc(n);
-    if (!s) { chip_next = chip + (32 + 4096 + 4) ; memset(patch_wave, 0, sizeof patch_wave); s = alloc(n); }   /* (the patches made again as they are played) */   /* (full: the cache starts again) */
+    if (!s) { chip_next = chip_keep; memset(patch_wave, 0, sizeof patch_wave); s = alloc(n); }   /* (the patches made again as they are played) */   /* (full: the cache starts again) */
     if (!s) { *len = 4; return silence; }
     for (uint32_t i = 0; i < n; i++) s[i] = (int8_t)(tab[rom_ptr(addr + i)[0]] - 128);
     *len = n;
@@ -258,7 +266,9 @@ void sound_psg(uint8_t v)
 
 /* ---- the voices, once a pass ----------------------------------------------------------------------------- */
 
-static int owner[4];                                      /* what each voice plays: 1-7 FM channel + 1, 10-13 PSG, 20 PCM, 0 nothing */
+static int owner[SOUND_VOICES];                           /* what each voice plays: 1-7 FM channel + 1, 10-13 PSG, 20 PCM, 0 nothing */
+static const int8_t order[] = { 0, 1, 3, 4, 5, 6, 7 };     /* the voices to take, Paula's own channels first (2 plays the mix) */
+#define NORDER ((int)sizeof order)
 
 static int fm_level(const struct fm *c) { int a = c->att + c->env; return a > 127 ? 0 : fm_vol[a]; }
 
@@ -296,7 +306,8 @@ void sound_frame(void)
         if (c->phase == 3 && c->env >= 127) { if (c->voice >= 0) { owner[c->voice] = 0; paula[c->voice].vol = 0; } c->voice = -1; c->phase = 4; continue; }
         if (c->voice == -2) {
             int v = -1, best = 999;
-            for (int i = 0; i < 4; i++) {
+            for (int j = 0; j < NORDER; j++) {
+                int i = order[j];
                 if (owner[i] == 20) continue;
                 int lvl = !owner[i] ? -1 : owner[i] <= 7 ? fm_level(&fm[owner[i] - 1]) : 30;
                 if (owner[i] == e + 1) lvl = -2;
@@ -312,6 +323,7 @@ void sound_frame(void)
             paula[v].ptr = paula[v].loop = wave(c->patch, k);
             paula[v].len = paula[v].loop_len = 1024u >> k;
             paula[v].per = per;
+            paula[v].tables = 1;
             paula[v].restart = 1;
         } else if (c->voice >= 0) {
             int k; uint16_t per;
@@ -331,12 +343,13 @@ void sound_frame(void)
         int v = psg.voice[ch];
         if (!audible) { if (v >= 0) { owner[v] = 0; paula[v].vol = 0; psg.voice[ch] = -1; } continue; }
         if (v < 0) {
-            for (int i = 0; i < 4 && v < 0; i++) if (!owner[i]) v = i;
+            for (int j = 0; j < NORDER && v < 0; j++) if (!owner[order[j]]) v = order[j];
             if (v < 0) continue;
             owner[v] = 10 + ch;
             psg.voice[ch] = v;
             paula[v].ptr = paula[v].loop = ch == 3 ? noise : square;
             paula[v].len = paula[v].loop_len = ch == 3 ? 4096 : 32;
+            paula[v].tables = 0;
             paula[v].restart = 1;
         }
         /* a tone of N: 3579545 / (32 N) Hz; the square is 32 samples a period */

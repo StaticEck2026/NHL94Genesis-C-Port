@@ -5,8 +5,14 @@
 #include <stdint.h>
 
 /* where the sound backend writes Paula's registers (the Amiga) or a model of them (the host) */
-struct paula_voice { const int8_t *ptr; uint32_t len; uint16_t per, vol; int8_t restart; const int8_t *loop; uint32_t loop_len; };
-extern struct paula_voice paula[4];
+struct paula_voice { const int8_t *ptr; uint32_t len; uint16_t per, vol; int8_t restart, tables; const int8_t *loop; uint32_t loop_len; };
+/* 0-3: Paula's channels, of which PAULA_MIX plays mix.c's sum; SOUND_VOICES-4 more (4 up): looped voices
+ * summed by mix.c (tables: an FM patch's, its half-length octave following each) */
+#define SOUND_VOICES 8
+#define PAULA_MIX 2
+extern struct paula_voice paula[SOUND_VOICES];
+extern int8_t *sound_mix_buf;                             /* 2 x MIX_BLOCK bytes of Chip RAM for mix.c */
+#define MIX_BLOCK 200
 
 int sound_start(uint8_t *chip, uint32_t chip_bytes, const uint8_t *rom);   /* chip: the platform's memory for samples */
 void sound_waves(const int8_t *w);                        /* the asset pack's FM patches rendered already (pack.h WAVE; NULL: rendered here) */

@@ -130,6 +130,89 @@ pace_handler:
 	movem.l	(%sp)+,%d0-%d1
 	rte
 
+/* N4c's mix (amiga/host/mix.c): channel 2's audio interrupt (level 4). Its request cleared, the level
+ * goes back to the interrupted program's (the display's level 3 is not held off behind the block's
+ * sum), then mix_irq gives Paula the next block and fills it */
+	.globl	mix_l4
+mix_l4:
+	movem.l	%d0-%d1/%a0-%a1,-(%sp)
+	move.w	0xdff01e,%d0			/* INTREQR */
+	btst	#9,%d0				/* AUD2 */
+	beq.s	.Lmxother
+	move.w	#0x0200,0xdff09c		/* twice: the 68040/060's write can come late */
+	move.w	#0x0200,0xdff09c
+	tst.b	mix_busy			/* (not tas: its locked cycle is not for the Amiga's buses) */
+	bne.s	.Lmxdone
+	st	mix_busy
+	move.w	16(%sp),%d0			/* the interrupted program's level, supervisor, the interrupt stack */
+	and.w	#0x0700,%d0
+	or.w	#0x2000,%d0
+	move.w	%d0,%sr
+	jsr	mix_irq
+	clr.b	mix_busy
+	bra.s	.Lmxdone
+.Lmxother:
+	move.w	#0x0580,0xdff09c		/* AUD0, AUD1, AUD3: not ours */
+	move.w	#0x0580,0xdff09c
+.Lmxdone:
+	movem.l	(%sp)+,%d0-%d1/%a0-%a1
+	rte
+
+/* void mix_add(int16_t *acc, const int8_t *wave, const int16_t *vol, uint32_t *pos, uint32_t step,
+ *              uint32_t len, int first, int n): n samples of a looped wave (len a power of two, 4096 at
+ * most) from *pos (16.16) by step, each through vol[the sample's byte], into acc (first: stored, else
+ * added); *pos left where the next block starts. The position as two words, the fraction's carry into
+ * the whole part by addx: six instructions a sample */
+	.globl	mix_add
+mix_add:
+	movem.l	%d2-%d7/%a2-%a3,-(%sp)
+	move.l	36(%sp),%a0
+	move.l	40(%sp),%a1
+	move.l	44(%sp),%a2
+	move.l	48(%sp),%a3
+	move.l	(%a3),%d2			/* d2.w the fraction, d1.w the whole part */
+	move.l	%d2,%d1
+	swap	%d1
+	move.l	52(%sp),%d3
+	move.w	%d3,%d4				/* d4.w the step's fraction, d3.w its whole part */
+	swap	%d3
+	move.l	56(%sp),%d6
+	subq.w	#1,%d6				/* the wrap's mask */
+	and.w	%d6,%d1
+	moveq	#0,%d0				/* (its high byte stays 0: a byte index) */
+	move.l	64(%sp),%d7
+	subq.w	#1,%d7
+	tst.l	60(%sp)
+	beq.s	.Lmaadd
+.Lmaset:
+	move.b	(%a1,%d1.w),%d0
+	move.w	(%a2,%d0.w*2),(%a0)+
+	add.w	%d4,%d2
+	addx.w	%d3,%d1
+	and.w	%d6,%d1
+	dbra	%d7,.Lmaset
+	bra.s	.Lmaend
+.Lmaadd:
+	move.b	(%a1,%d1.w),%d0
+	move.w	(%a2,%d0.w*2),%d5
+	add.w	%d5,(%a0)+
+	add.w	%d4,%d2
+	addx.w	%d3,%d1
+	and.w	%d6,%d1
+	dbra	%d7,.Lmaadd
+.Lmaend:
+	swap	%d1
+	move.w	%d2,%d1
+	move.l	%d1,(%a3)
+	movem.l	(%sp)+,%d2-%d7/%a2-%a3
+	rts
+
+	.bss
+	.globl	mix_busy
+mix_busy:
+	.skip	2
+	.text
+
 	.globl	pace_nop
 pace_nop:
 	rts
