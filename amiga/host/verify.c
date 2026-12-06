@@ -39,6 +39,7 @@
 #include "hostmenu.h"
 #include "inflate.h"
 #include "romseg_gen.h"
+#include "symbols_gen.h"
 
 const char nhl94vfy_vertag[] __attribute__((used)) = "\0$VER: NHL94VFY " NHL94AGA_VERSION " (" NHL94AGA_DATE ") " NHL94AGA_COMMIT;
 
@@ -319,7 +320,11 @@ static struct result *R;
 
 uint16_t plat_buttons(int pad, long h)
 {
-    if (K->play) return input_pad(pad);
+    if (K->play) {                                        /* (PLAY: on the title any button is Start: a joystick has none) */
+        uint16_t b = input_pad(pad);
+        if (g.VBint == SYM_VBlank_TitleScreen && (b & (PAD_A | PAD_B | PAD_C))) b |= PAD_START;
+        return b;
+    }
     static long at;                                       /* (the script's entry in force: frames only go up) */
     if (pad) return 0;
     while (at + 1 < script_len && script[at + 1].frame <= h) at++;
@@ -498,7 +503,14 @@ void plat_frame_done(long frame)
  * hash (intent.h) */
 void plat_vram_byte(uint16_t a, uint8_t b) { if (show_on) disp_vram_byte(a, b); if (intent_on) intent_byte(a, b); }
 uint8_t plat_vram_read(uint16_t a) { return show_on ? disp_byte(a) : 0; }
-void plat_vram_block(uint16_t a, const uint8_t *src, uint32_t words, uint32_t from) { if (show_on) disp_vram_block(a, src, words, from); if (intent_on) intent_block(a, src, words); }
+/* PLAY: the title's logo and picture do not slide in (the line scroll table the title sends each vblank shown
+ * as it ends, all 0): the slide is five frames a picture here, and the title's song waits on it */
+static const uint8_t no_slide[0x380];
+void plat_vram_block(uint16_t a, const uint8_t *src, uint32_t words, uint32_t from) {
+    if (K->play && g.VBint == SYM_VBlank_TitleScreen && a == g.VSCRLPM && words <= sizeof no_slide / 2) src = no_slide;
+    if (show_on) disp_vram_block(a, src, words, from);
+    if (intent_on) intent_block(a, src, words);
+}
 void plat_vram_copy(uint16_t a, uint16_t src, uint32_t n, uint8_t step) { if (show_on) disp_vram_copy(a, src, n, step); if (intent_on) intent_copy(a, src, n, step); }
 void plat_vsram(int i, uint16_t v) { if (show_on) disp_vsram(i, v); if (intent_on) intent_vsram(i, v); }
 void plat_vram_word(uint16_t a, uint16_t w) { if (show_on) disp_vram_word(a, w); if (intent_on) intent_word(a, w); }
