@@ -198,3 +198,13 @@ Step 2 (the VRAM check may change, the owner's decision of 2026-12-06): the disp
 from the game's own buffer in work RAM, not through the DMA, and the cartridge's tiles that only sprites drawn
 from the cartridge's art name are noted, not converted; halcheck's VDP comparison leaves out what is no longer
 written there, work RAM still compared exactly.
+
+### Step 2, item 1 tried: the sprite table kept as sent, put in only when read (ce9a324, reverted)
+
+The table the game sends each pass kept in one copy; the per-entry work (compare, latched table, sprite
+mirror, VRAM's copy, stale tiles) done only when something reads or writes there (a pass's drawing, a VRAM
+read, a write to its tiles, a table moved). Exact: halcheck 7/7, plain and with HALCHECK_SKIP=4;
+A-DISPLAY-PLANES passes. But records_game, paced, emulated: 97.8%, 2,470 match passes drawn of 7,000
+(against 97.9-98.0%, 2,604-2,656), not drawn for the drawing's guess 1,754 (against 1,484-1,634). The work
+saved on undrawn passes is small and what remains moved into the drawing, which the pacing's guess counts:
+fewer pictures. Reverted. The upload path's per-entry cost is not where the picture rate is won.
