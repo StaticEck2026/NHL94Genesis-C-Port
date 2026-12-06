@@ -100,7 +100,8 @@ void remap(uint32_t src, uint32_t table, uint16_t words, uint16_t vram)
     uint16_t saved = g.disflags;
     g.disflags |= HI(dfng);
     uint32_t p = src, tab = table;
-    Vmaddr(vram);
+    static uint16_t buf[256];
+    uint16_t n = 0, at = vram;
     do {
         uint16_t in = m16(p), out = 0;
         p += 2;
@@ -111,8 +112,10 @@ void remap(uint32_t src, uint32_t table, uint16_t words, uint16_t vram)
             out = (uint16_t)(out >> 4 | out << 12);   /* ror.w #4 */
             in = (uint16_t)(in >> 4 | in << 12);
         }
-        vdp_data(out);
+        buf[n++] = out;
+        if (n == 256) { vid_write(at, buf, n); at = (uint16_t)(at + 2 * n); n = 0; }
     } while (--words != 0);
+    if (n) vid_write(at, buf, n);
     g.disflags = saved;
 }
 
@@ -468,20 +471,11 @@ void setVram_0(void)
 {
     uint16_t saved = g.disflags;
     g.disflags |= HI(dfng);
-    vdp_ctrl16(SYM_VDPR_AUTOINC + 0x02);
-    Vmaddr(0);
-    for (int i = 0; i < 0x4000; i++) vdp_data32(0);
+    vid_clear_vram();
     vid_mode(!(g.disflags & HI(df32c)));               /* 40 columns (or 32), no interlace, no shadow */
-    vdp_ctrl16(SYM_VDPR_MODE1 + 0x04);
-    vdp_ctrl16(SYM_VDPR_MODE2 + 0x64);
-    vdp_ctrl16(g.maps[0].colshift == 6 ? 0x9001 : 0x9003);     /* playfield 64x32 or 128x32 */
-    vdp_ctrl16((uint16_t)(0x8200 | ((g.maps[0].vram >> 8 >> 2) & 0x38)));
-    vdp_ctrl16((uint16_t)(0x8400 | (g.maps[1].vram >> 8 >> 5)));
-    vdp_ctrl16((uint16_t)(0x8300 | ((g.maps[2].vram >> 8 >> 2) & 0x3E)));
-    vdp_ctrl16((uint16_t)(0x8500 | (g.VSPRITES >> 8 >> 1)));
-    vdp_ctrl16((uint16_t)(0x8D00 | (g.VSCRLPM >> 8 >> 2)));
+    vid_layout(g.maps[0].colshift != 6, g.maps[0].vram, g.maps[1].vram, g.maps[2].vram, g.VSPRITES, g.VSCRLPM);
     vid_window(0, 0);                                  /* no window plane */
-    vdp_ctrl16(SYM_VDPR_BGCOL);                        /* colour 0 is the border */
+    vid_border(0);                                     /* colour 0 is the border */
     vid_scroll_mode(0, 0);                             /* whole-screen scroll */
     vid_vscroll(0, 0);
     vid_vscroll(1, 0);

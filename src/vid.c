@@ -99,3 +99,21 @@ __attribute__((weak)) void vid_write32(uint16_t vram, uint32_t v)
     vdp_ctrl(vram_write_cmd(vram));
     vdp_data32(v);
 }
+__attribute__((weak)) void vid_clear_vram(void)
+{
+    vdp_ctrl16(SYM_VDPR_AUTOINC + 0x02);
+    vdp_ctrl(vram_write_cmd(0));
+    for (int i = 0; i < 0x4000; i++) vdp_data32(0);
+}
+__attribute__((weak)) void vid_layout(int wide_map, uint16_t a, uint16_t b, uint16_t win, uint16_t sprites, uint16_t hscroll)
+{
+    vdp_ctrl16(SYM_VDPR_MODE1 + 0x04);
+    vdp_ctrl16(SYM_VDPR_MODE2 + 0x64);
+    vdp_ctrl16(wide_map ? 0x9003 : 0x9001);
+    vdp_ctrl16((uint16_t)(0x8200 | ((a >> 8 >> 2) & 0x38)));
+    vdp_ctrl16((uint16_t)(0x8400 | (b >> 8 >> 5)));
+    vdp_ctrl16((uint16_t)(0x8300 | ((win >> 8 >> 2) & 0x3E)));
+    vdp_ctrl16((uint16_t)(0x8500 | (sprites >> 8 >> 1)));
+    vdp_ctrl16((uint16_t)(0x8D00 | (hscroll >> 8 >> 2)));
+}
+__attribute__((weak)) void vid_border(int colour) { vdp_ctrl16((uint16_t)(SYM_VDPR_BGCOL + colour)); }

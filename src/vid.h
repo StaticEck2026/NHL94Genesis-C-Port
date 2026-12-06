@@ -21,4 +21,7 @@ void vid_hscroll_table(uint16_t vram);                          /* where the hor
 void vid_write(uint16_t vram, const uint16_t *w, uint16_t n);  /* n words to VRAM from vram up (a row of map cells) */
 void vid_write_fill(uint16_t vram, uint32_t n, uint16_t w);     /* n of the same word (65536 at most) */
 void vid_write32(uint16_t vram, uint32_t v);                    /* two words, as one long */
+void vid_clear_vram(void);                                      /* all of VRAM 0 (the increment 2) */
+void vid_layout(int wide_map, uint16_t a, uint16_t b, uint16_t win, uint16_t sprites, uint16_t hscroll);   /* display on, the maps 64 (128 if wide_map) x 32, where each table is */
+void vid_border(int colour);                                    /* the backdrop colour's index */
 #endif
