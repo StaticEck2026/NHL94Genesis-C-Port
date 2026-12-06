@@ -752,6 +752,36 @@ static inline uint32_t spr_keyof(const struct spr *s)
 #else
 #define BE(v) __builtin_bswap32(v)                        /* (the host: its memory read as the Amiga's, big-endian) */
 #endif
+/* eight rows of a sprite's image and mask (a band: each of its sw columns' tile, tp[]): row r8 is the
+ * tiles' row at byte r0 + r8 * step (vf: from the bottom), each row's bits reversed when hf. A row is
+ * nine longs of each: the six plane rows of six bytes (the four columns' bytes, then the spare word),
+ * the planes made in registers and written straight to Chip RAM in longs */
+#if defined(__mc68020__)
+void spr_band68(const uint32_t *const *tp, int sw, int r0, int step, int hf, uint32_t k4, uint32_t k5, uint32_t *di, uint32_t *dm, const uint8_t *rev_);
+#define spr_band spr_band68
+#else
+static void spr_band(const uint32_t *const *tp, int sw, int r0, int step, int hf, uint32_t k4, uint32_t k5, uint32_t *di, uint32_t *dm, const uint8_t *rev_)
+{
+    for (int r8 = 0, ro = r0; r8 < 8; r8++, ro += step, di += 9, dm += 9) {
+        uint32_t p0 = 0, p1 = 0, p2 = 0, p3 = 0;
+        for (int tx = 0; tx < sw; tx++) {
+            int sft = 24 - 8 * tx;
+            uint32_t v = tp[tx][ro >> 2];
+            if (hf) v = (uint32_t)rev_[v >> 24] << 24 | (uint32_t)rev_[(v >> 16) & 0xFF] << 16 | (uint32_t)rev_[(v >> 8) & 0xFF] << 8 | rev_[v & 0xFF];
+            p0 |= (v >> 24) << sft;
+            p1 |= ((v >> 16) & 0xFF) << sft;
+            p2 |= ((v >> 8) & 0xFF) << sft;
+            p3 |= (v & 0xFF) << sft;
+        }
+        uint32_t m = p0 | p1 | p2 | p3, p4 = m & k4, p5 = m & k5;
+        di[0] = BE(p0); di[1] = BE(p1 >> 16); di[2] = BE(p1 << 16); di[3] = BE(p2); di[4] = BE(p3 >> 16); di[5] = BE(p3 << 16);
+        di[6] = BE(p4); di[7] = BE(p5 >> 16); di[8] = BE(p5 << 16);
+        uint32_t m0 = BE(m), m1 = BE(m >> 16), m2 = BE(m << 16);
+        dm[0] = m0; dm[1] = m1; dm[2] = m2; dm[3] = m0; dm[4] = m1; dm[5] = m2; dm[6] = m0; dm[7] = m1; dm[8] = m2;
+    }
+}
+#endif
+
 static void spr_build(const struct spr *s, int slot)
 {
     if (spr_key[slot].used >= done_before && spr_key[slot].used < pass_no) chip_wait();   /* (drawn by a pass whose blits may be waiting still) */
@@ -774,24 +804,8 @@ static void spr_build(const struct spr *s, int slot)
             int col = hf ? sw - 1 - tx : tx;
             tp[tx] = s->art ? disp_cart_tile(s->art + 32u * (uint32_t)(col * sh + trow), tmp[tx]) : disp.tile[(t0 + (unsigned)(col * sh + trow)) & 0x7FF];
         }
-        for (int r8 = 0; r8 < 8; r8++, di += 9, dm += 9) {
-            const int rr = vf ? 7 - r8 : r8;
-            uint32_t p0 = 0, p1 = 0, p2 = 0, p3 = 0;
-            for (int tx = 0; tx < sw; tx++) {
-                int sft = 24 - 8 * tx;
-                uint32_t v = tp[tx][rr];
-                if (hf) v = (uint32_t)rev[v >> 24] << 24 | (uint32_t)rev[(v >> 16) & 0xFF] << 16 | (uint32_t)rev[(v >> 8) & 0xFF] << 8 | rev[v & 0xFF];
-                p0 |= (v >> 24) << sft;
-                p1 |= ((v >> 16) & 0xFF) << sft;
-                p2 |= ((v >> 8) & 0xFF) << sft;
-                p3 |= (v & 0xFF) << sft;
-            }
-            uint32_t m = p0 | p1 | p2 | p3, p4 = m & k4, p5 = m & k5;
-            di[0] = BE(p0); di[1] = BE(p1 >> 16); di[2] = BE(p1 << 16); di[3] = BE(p2); di[4] = BE(p3 >> 16); di[5] = BE(p3 << 16);
-            di[6] = BE(p4); di[7] = BE(p5 >> 16); di[8] = BE(p5 << 16);
-            uint32_t m0 = BE(m), m1 = BE(m >> 16), m2 = BE(m << 16);
-            dm[0] = m0; dm[1] = m1; dm[2] = m2; dm[3] = m0; dm[4] = m1; dm[5] = m2; dm[6] = m0; dm[7] = m1; dm[8] = m2;
-        }
+        spr_band(tp, sw, vf ? 28 : 0, vf ? -4 : 4, hf, k4, k5, di, dm, rev);
+        di += 8 * 9; dm += 8 * 9;
     }
     spr_key[slot].key = spr_keyof(s);
     spr_key[slot].used = pass_no;
