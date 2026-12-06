@@ -80,6 +80,9 @@ static inline void disp_unstale_range(unsigned t0, unsigned n)   /* before a spr
     if (disp_any_stale && t0 <= disp_stale_hi && t0 + n > disp_stale_lo) disp_unstale_range_slow(t0, n);
     else if (disp_any_stale && t0 + n > DISP_TILES) disp_unstale_range_slow(t0, n);   /* (round 2048) */
 }
+extern int disp_sat_pending;              /* the sprite table as last sent is not yet in sat / spr / VRAM's copy */
+void disp_sat_flush(void);
+static inline void disp_sat_sync(void) { if (disp_sat_pending) disp_sat_flush(); }   /* before sat / spr are read */
 void disp_unstale_used(void);                       /* before the cells' tiles are read (an update's start) */   /* the cartridge image: tile uploads from it use its tiles converted once */
 void disp_vram_fill(uint16_t a, uint8_t b, uint32_t n, uint8_t step);
 void disp_vram_copy(uint16_t a, uint16_t src, uint32_t n, uint8_t step);

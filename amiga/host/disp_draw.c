@@ -145,6 +145,7 @@ static void plane_line(int line, int k, int hscroll, int bug_x, struct layer *o)
  * are part of the picture. -> whether any pixel was drawn; any[b]: a pixel in byte b */
 static int sprite_line(int line, struct layer *o, uint8_t *any)
 {
+    disp_sat_sync();
     int width = disp.width, h40 = width == 320, total = h40 ? 80 : 64, per_line = h40 ? 20 : 16, dots = h40 ? 320 : 256;
     int link = 0, seen = 0, shown = 0, masked = 0, drawn = 0;
     memset(o->col, 0, (size_t)width);
@@ -354,6 +355,7 @@ static void hs_marks(int y)
 /* the sprites' boxes on screen now, and whether any uses a tile whose pixels changed */
 static int sprite_boxes(int which)
 {
+    disp_sat_sync();
     int h40 = disp.width == 320, total = h40 ? 80 : 64, link = 0, seen = 0, n = 0, tiles_changed = 0;
     while (seen++ < total) {
         const uint8_t *c = disp.sat + link * 8;
@@ -641,6 +643,7 @@ static int draw_lines(int (*more)(void))                  /* the marked lines dr
 
 void draw_update(void)
 {
+    disp_sat_sync();
     draw_mark();
     draw_lines(0);
     if (bg_on) {                                          /* (drawn ahead: shown now, the other set spare) */

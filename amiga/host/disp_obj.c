@@ -676,6 +676,7 @@ static uint8_t cpu_line[SH];
 /* the sprites in link order, and the lines the VDP's limits change (those are composed by the CPU) */
 static void sprite_list(void)
 {
+    disp_sat_sync();
     int h40 = WPX == 320, total = h40 ? 80 : 64, per_line = h40 ? 20 : 16, link = 0, seen = 0;
     /* the sprites and dots on each line, as differences (a sprite adds at its first line and takes away
      * after its last), summed once over the lines: the counts only grow, so a line over the VDP's
@@ -1181,6 +1182,7 @@ static uint32_t ph_last;
 #define PHASE(k) do { if (obj_clock) { uint32_t now_ = obj_clock(); obj.ph[k] += now_ - ph_last; ph_last = now_; } } while (0)
 void obj_update(void)
 {
+    disp_sat_sync();                                      /* (the sprite table as last sent: put in now, a pass drawn) */
     if (obj_clock) ph_last = obj_clock();
     struct disp *d = &disp;
     obj.updates++;

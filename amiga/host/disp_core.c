@@ -73,7 +73,7 @@ static uint8_t vraw[0x10000];
 /* each VRAM tile's source: the cartridge offset + 1 of the tile a tile-aligned upload from the cartridge
  * put there, 0 once anything else writes to it (the sprites drawn from the cartridge are checked against it) */
 static uint32_t vsrc[0x10000 / 32];
-uint32_t disp_tile_src(unsigned t) { return vsrc[t & 0x7FF]; }
+uint32_t disp_tile_src(unsigned t) { disp_sat_sync(); return vsrc[t & 0x7FF]; }
 
 /* tiles whose planar rows are behind VRAM (vraw): the sprite table's area, which the game sends every
  * pass and nothing reads as tiles (I-9). A stale tile is made again from vraw before anything reads or
@@ -83,6 +83,7 @@ int disp_any_stale;
 unsigned disp_stale_lo = DISP_TILES, disp_stale_hi;       /* the stale tiles lie in [lo, hi] (a sprite's tiles outside it: nothing to do) */
 static void refresh_tile(unsigned t)
 {
+    disp_sat_sync();                                      /* (the table as sent, behind vraw: put in first) */
     const uint8_t *p = &vraw[t << 5];
     uint32_t *row = disp.tile[t];
     int changed = 0;
@@ -116,6 +117,7 @@ void disp_reset(void)
     memset(tstale, 0, sizeof tstale);
     disp_any_stale = 0;
     disp_stale_lo = DISP_TILES; disp_stale_hi = 0;
+    disp_sat_pending = 0;
     if (!c2p[255]) c2p_make();
     layout();
     recount();
@@ -124,6 +126,7 @@ void disp_reset(void)
 void disp_reg(int r, uint8_t v)
 {
     if (r < 0 || r >= 24 || disp.reg[r] == v) { if (r >= 0 && r < 24) disp.reg[r] = v; return; }
+    if ((1u << r) & 0x7303Cu) disp_sat_sync();            /* (the tables move: the table as sent put in where it was sent) */
     uint32_t base[3] = { disp.base[0], disp.base[1], disp.base[2] }, size[3] = { disp.size[0], disp.size[1], disp.size[2] };
     uint32_t hs = disp.hscroll, sp = disp.sprites, spn = disp.sprites_size;
     disp.reg[r] = v;
@@ -233,6 +236,7 @@ void disp_vram_byte(uint16_t a, uint8_t b) { put(a, b); }
 static void sprite_word(uint16_t a, uint16_t w)
 {
     struct disp *d = &disp;
+    disp_sat_sync();
     uint32_t off = (uint16_t)(a - d->sprites);
     if (off < d->sprites_size) {
         uint8_t hi = (uint8_t)(w >> 8), lo = (uint8_t)w;
@@ -393,13 +397,10 @@ const uint32_t *disp_cart_tile(uint32_t off, uint32_t tmp[8])
 
 /* the whole sprite table in one block (the game sends it every pass): an entry at a time, those the same
  * as before (and as latched) skipped; the others into the mirrors and VRAM's raw copy, their tiles stale
- * (sprite_word's work for each word, eight bytes at a time). -> 0: not such a block */
-static int sat_block(uint16_t a, const uint8_t *src, uint32_t words)
+ * (sprite_word's work for each word, eight bytes at a time) */
+static void sat_apply(uint32_t off, const uint8_t *src, uint32_t n)
 {
     struct disp *d = &disp;
-    uint32_t off = (uint16_t)(a - d->sprites), n = 2 * words;
-    if ((off & 7) || (n & 7) || off + n > d->sprites_size) return 0;
-    for (uint32_t b = (uint32_t)a >> 6; b <= ((uint32_t)a + n - 1) >> 6; b++) if (d->special[b & 0x3FF] != 2) return 0;
     for (uint32_t o = off; o < off + n; o += 8, src += 8) {
         uint8_t *sp = &d->spr[o], *st = &d->sat[o];
         if (!memcmp(sp, src, 8) && !memcmp(st, src, 4)) continue;
@@ -417,6 +418,35 @@ static int sat_block(uint16_t a, const uint8_t *src, uint32_t words)
             if (t > disp_stale_hi) disp_stale_hi = t;
         }
     }
+}
+/* I-9: that block kept as it came (one copy) and put in (sat_apply) only when something reads the table or
+ * VRAM there, or writes there: the drawing of a pass (disp_sat_sync), a VRAM read or a write to its tiles
+ * (marked stale here, so they come through refresh_tile), a table moved, another write to the table. A pass
+ * not drawn does none of the entries' work; what is put in is the last table sent, as it would be */
+static uint8_t sat_snap[0x280];
+static uint32_t snap_off, snap_n;
+int disp_sat_pending;
+void disp_sat_flush(void)
+{
+    if (!disp_sat_pending) return;
+    disp_sat_pending = 0;
+    sat_apply(snap_off, sat_snap, snap_n);
+}
+static int sat_block(uint16_t a, const uint8_t *src, uint32_t words)  /* -> 0: not such a block */
+{
+    struct disp *d = &disp;
+    uint32_t off = (uint16_t)(a - d->sprites), n = 2 * words;
+    if ((off & 7) || (n & 7) || off + n > d->sprites_size || n > sizeof sat_snap) return 0;
+    for (uint32_t b = (uint32_t)a >> 6; b <= ((uint32_t)a + n - 1) >> 6; b++) if (d->special[b & 0x3FF] != 2) return 0;
+    if (disp_sat_pending && (off != snap_off || n != snap_n)) disp_sat_flush();
+    memcpy(sat_snap, src, n);
+    snap_off = off; snap_n = n;
+    disp_sat_pending = 1;
+    unsigned t0 = (uint16_t)(d->sprites + off) >> 5, t1 = (uint16_t)(d->sprites + off + n - 1) >> 5;
+    for (unsigned t = t0; t <= t1; t++) tstale[t >> 3] |= (uint8_t)(1 << (t & 7));   /* (its tiles: read or written, the table put in first) */
+    disp_any_stale = 1;
+    if (t0 < disp_stale_lo) disp_stale_lo = t0;
+    if (t1 > disp_stale_hi) disp_stale_hi = t1;
     return 1;
 }
 
@@ -453,6 +483,7 @@ void disp_vram_block(uint16_t a, const uint8_t *src, uint32_t words, uint32_t fr
             while (m < words && !disp.special[(uint16_t)(a + 2 * m) >> 6] && vraw[(uint16_t)(a + 2 * m)] == src[2 * m] && vraw[(uint16_t)(a + 2 * m + 1)] == src[2 * m + 1]) m++;
             if (m) { words -= m - 1; src += 2 * (m - 1); a = (uint16_t)(a + 2 * (m - 1)); continue; }
         }
+        if (k == 2) disp_sat_sync();
         if (k == 2) {                                     /* the sprite table: the run of it that is the same as before (and as latched) skipped at once */
             uint32_t off = (uint16_t)(a - disp.sprites), m = 0;
             while (m < words && off + 2 * m + 1 < disp.sprites_size && disp.special[(uint16_t)(a + 2 * m) >> 6] == 2) {

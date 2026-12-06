@@ -265,6 +265,7 @@ static void dplane(int line, int k, int hscroll, int bug_x, struct dlayer *o)
 }
 static void dsprites(int line, struct dlayer *o)
 {
+    disp_sat_sync();
     int width = disp.width, h40 = width == 320, total = h40 ? 80 : 64, per_line = h40 ? 20 : 16, dots = h40 ? 320 : 256;
     memset(o->col, 0, sizeof o->col);
     int link = 0, seen = 0, shown = 0, masked = 0;
