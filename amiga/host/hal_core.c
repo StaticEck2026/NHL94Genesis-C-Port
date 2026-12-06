@@ -130,8 +130,7 @@ void hal_sprite_art_clear(void) { memset(art_tiles, 0, sizeof art_tiles); }
 
 /* (SHOW: the control port's cost, raster lines by hal_clock: all of it, and the DMAs it starts) */
 uint32_t (*hal_clock)(void);
-uint32_t hal_n_ctrl, hal_t_ctrl, hal_n_dma, hal_t_dma, hal_w_dma, hal_t_reg, hal_t_copy, hal_n_copy;
-#define HAL_T(acc, x) do { if (hal_clock) { uint32_t t0_ = hal_clock(); x; acc += hal_clock() - t0_; } else { x; } } while (0)
+uint32_t hal_n_ctrl, hal_t_ctrl, hal_n_dma, hal_t_dma, hal_w_dma;
 static void dma_68k_(void);
 static void dma_68k(void)
 {
@@ -217,7 +216,7 @@ static void ctrl16_(uint16_t w)
         core.code = (uint8_t)((core.code & 0x3C) | (w >> 14));
         if ((w & 0xC000) == 0x8000) {
             int r = (w >> 8) & 0x1F;
-            if (r < 24) { core.reg[r] = (uint8_t)w; HAL_T(hal_t_reg, plat_reg(r, (uint8_t)w)); }
+            if (r < 24) { core.reg[r] = (uint8_t)w; plat_reg(r, (uint8_t)w); }
             core.inc = core.reg[15];
         } else {
             core.pending = (core.reg[1] & 4) ? 1 : 0;
@@ -232,7 +231,7 @@ static void ctrl16_(uint16_t w)
     if ((core.code & 0x20) && (core.reg[1] & 0x10)) {
         switch (core.reg[23] >> 6) {
         case 2: core.fill = 1; break;
-        case 3: HAL_T(hal_t_copy, dma_copy()); hal_n_copy++; break;
+        case 3: dma_copy(); break;
         default: dma_68k(); break;
         }
     }

@@ -137,7 +137,7 @@ static int due_set, paced;
 static uint32_t draw_wait_total;
 static ULONG due_first, ideal_ticks;                    /* (SKIP: the clock at the first pass, and the vblanks the passes are due: one each, or as many as their own logic took) */                       /* (D-2: the passes counted by CIA-B timer A at the Genesis rate, not by the beam) */
 static uint32_t obj_lines(void) { return (uint32_t)screen_lines(); }
-extern uint32_t (*hal_clock)(void), hal_n_ctrl, hal_t_ctrl, hal_n_dma, hal_t_dma, hal_w_dma, hal_t_reg, hal_t_copy, hal_n_copy;   /* (disp_obj.c's clock: raster lines) */
+extern uint32_t (*hal_clock)(void), hal_n_ctrl, hal_t_ctrl, hal_n_dma, hal_t_dma, hal_w_dma;   /* (disp_obj.c's clock: raster lines) */
 static inline ULONG clock_now(void) { return paced ? pace_count : vb_count; }
 #define DRAW_HEAVY 48                                     /* (the composed lines a picture drawn ahead may still wait on: a few frames' drawing) */
 #ifndef OBJ_HEAVY
@@ -758,7 +758,7 @@ static void run_one(void)
                                (unsigned long)(obj.ph[3] / obj.updates), (unsigned long)(obj.ph[4] / obj.updates), (unsigned long)(obj.ph[5] / obj.updates));
         if (obj.updates) logf_("%s: SHOW: phase 0 in all, raster lines: the rebuilds %lu (%lu of them), the rink's changed cells %lu, plane A's changes %lu, the first wait %lu\n", t->name,
                                (unsigned long)obj.ph_rebuild, (unsigned long)obj.rebuilds, (unsigned long)obj.ph_rink, (unsigned long)obj.ph_a, (unsigned long)obj.wait_start);
-        logf_("%s: SHOW: the control port: %lu words in %lu raster lines; the DMAs from the 68000's memory %lu, %lu words, in %lu lines; the registers' updates %lu lines; VRAM copies %lu in %lu lines\n", t->name, (unsigned long)hal_n_ctrl, (unsigned long)hal_t_ctrl, (unsigned long)hal_n_dma, (unsigned long)hal_w_dma, (unsigned long)hal_t_dma, (unsigned long)hal_t_reg, (unsigned long)hal_n_copy, (unsigned long)hal_t_copy);
+        logf_("%s: SHOW: the control port: %lu words in %lu raster lines; the DMAs from the 68000's memory %lu, %lu words, in %lu lines\n", t->name, (unsigned long)hal_n_ctrl, (unsigned long)hal_t_ctrl, (unsigned long)hal_n_dma, (unsigned long)hal_w_dma, (unsigned long)hal_t_dma);
         if (obj.a_cells) logf_("%s: SHOW: plane A's cells made %lu, in %lu raster lines (a_run)\n", t->name, (unsigned long)obj.a_cells, (unsigned long)obj.t_arun);
         if (obj.rebuilds) logf_("%s: SHOW: the rebuilds by part, raster lines: the stale tiles before %lu, the rink %lu, plane A %lu, the wait %lu, the buffers copied %lu; plane A alone drawn again %lu times (the window moved)\n", t->name,
                                 (unsigned long)obj.rb[0], (unsigned long)obj.rb[1], (unsigned long)obj.rb[2], (unsigned long)obj.rb[3], (unsigned long)obj.rb[4], (unsigned long)obj.a_redos);
