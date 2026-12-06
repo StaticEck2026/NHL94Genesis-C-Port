@@ -343,6 +343,7 @@ void plat_frame_done(long frame)
          * (what it changed is drawn with the next pass drawn). The next pass is due a vblank after this
          * one, or as many as its logic took (a long pass is the game's own time, as on the cartridge) */
         ULONG next_due = 0;
+        ULONG dbg_est = 0;
         int why = 0;                                      /* (TIME: why a pass was not drawn, in NAME.drw: 1 behind, 2 the guess, 3 passed over, 4 the rink's cells, 5 drawn ahead) */
         if (K->skip) {
             ULONG T = (ULONG)screen_frame_lines(), f = (t1 - t_lines + T - 1) / T;
@@ -365,7 +366,7 @@ void plat_frame_done(long frame)
                         for (int b = a + 1; b < 8; b++) if (v8[b] > v8[a]) { ULONG x = v8[a]; v8[a] = v8[b]; v8[b] = x; }
                     est = v8[EST_RANK - 1]; (void)top;
                 }
-                if (clock_now() + (est + T - 1) / T > next_due + 1) { drawn = 0; R->und_est++; why = 2; }
+                if (clock_now() + (est + T - 1) / T > next_due + 1) { drawn = 0; R->und_est++; why = 2; dbg_est = (est >> 4 > 0x7F ? 0x7F : est >> 4) | (ULONG)kind << 7; }
             }
         }
         int passing = K->play && hal_skipping;            /* (PLAY: a screen the game lets the port pass over, the EA Sports screen: run at once, undrawn) */
@@ -422,7 +423,7 @@ void plat_frame_done(long frame)
         if (times && frame <= frames_wanted) {
             ULONG l = t1 - t_lines, dl = t2 - t1;
             times[2 * (frame - 1)] = (uint16_t)(l > 0xFFFF ? 0xFFFF : l);
-            times[2 * (frame - 1) + 1] = (uint16_t)((drawn ? (dl > 0x3FFF ? 0x3FFF : dl) : (ULONG)why << 8 | (dl > 0xFF ? 0xFF : dl)) | (drawn ? 0x8000u : 0) | (drawn && forced ? 0x4000u : 0));   /* (bit 15: drawn; bit 14: drawn after 16 not drawn) */
+            times[2 * (frame - 1) + 1] = (uint16_t)((drawn ? (dl > 0x3FFF ? 0x3FFF : dl) : (ULONG)why << 8 | (why == 2 ? dbg_est : dl > 0xFF ? 0xFF : dl)) | (drawn ? 0x8000u : 0) | (drawn && forced ? 0x4000u : 0));   /* (bit 15: drawn; bit 14: drawn after 16 not drawn) */
         }
         if (frame > 1) {
             R->draw_sum += (unsigned long long)draw_us;
