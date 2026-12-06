@@ -208,3 +208,25 @@ A-DISPLAY-PLANES passes. But records_game, paced, emulated: 97.8%, 2,470 match p
 (against 97.9-98.0%, 2,604-2,656), not drawn for the drawing's guess 1,754 (against 1,484-1,634). The work
 saved on undrawn passes is small and what remains moved into the drawing, which the pacing's guess counts:
 fewer pictures. Reverted. The upload path's per-entry cost is not where the picture rate is won.
+
+## The menus: the title's credits drew 1 pass in 17 (2026-12-06)
+
+NAME.drw now holds why a pass was not drawn (the drawing word's high byte: 1 behind already, 2 the guess,
+3 passed over, 4 the rink's cells, 5 a composed picture drawn ahead; for 2 the low byte is the guess / 16
+and bit 7 its kind; bit 14 of a drawn pass: drawn after 16 not drawn, NOT time). records_game passes
+1000-1250 (the title, its credits scrolling): 17 drawn of 250, the rest "for the guess": the logo's few long
+pictures (1,700-3,900 lines) left the median guess at 1,680 lines, a picture then drawn only after 16 passes,
+each of those 16 passes' scroll and so 700-1,200 lines again: the guess never came down.
+
+The fix: a guess of k frames holds a picture back for k passes at most. records_game, paced, emulated:
+
+| | Before | After |
+|---|---|---|
+| Speed | 97.9-98.0% | 97.8% |
+| Front end drawn (of 5,000) | 3,929 | 4,052 |
+| Passes 1000-1999 drawn | 609 | 720 |
+| Match drawn (of 7,000) | 2,604-2,656 | 3,005 |
+| Not drawn for the guess | 1,484-1,634 | 227 |
+| Not drawn, behind already | 2,519-2,603 | 3,319 |
+
+A-DISPLAY-PLANES passes. Kept: 13% more pictures in the match for 0.1-0.2% of speed.
