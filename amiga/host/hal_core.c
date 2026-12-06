@@ -128,19 +128,7 @@ int hal_skipping;                                         /* (the game in a scre
 void hal_skippable(int on) { hal_skipping = on; }
 void hal_sprite_art_clear(void) { memset(art_tiles, 0, sizeof art_tiles); }
 
-/* (SHOW: the control port's cost, raster lines by hal_clock: all of it, and the DMAs it starts) */
-uint32_t (*hal_clock)(void);
-uint32_t hal_n_ctrl, hal_t_ctrl, hal_n_dma, hal_t_dma, hal_w_dma;
-static void dma_68k_(void);
 static void dma_68k(void)
-{
-    uint32_t t0 = hal_clock ? hal_clock() : 0;
-    hal_w_dma += dma_length();
-    dma_68k_();
-    if (hal_clock) hal_t_dma += hal_clock() - t0;
-    hal_n_dma++;
-}
-static void dma_68k_(void)
 {
     uint32_t n = dma_length();
     uint32_t bank = (uint32_t)(core.reg[23] & 0x7F) << 17;
@@ -200,16 +188,7 @@ static void dma_fill(uint16_t w)
     dma_end();
 }
 
-static void ctrl16_(uint16_t w);
 static void ctrl16(uint16_t w)
-{
-    if (!hal_clock) { ctrl16_(w); return; }
-    uint32_t t0 = hal_clock();
-    ctrl16_(w);
-    hal_t_ctrl += hal_clock() - t0;
-    hal_n_ctrl++;
-}
-static void ctrl16_(uint16_t w)
 {
     if (!core.pending) {
         core.addr = (uint16_t)(core.addr_hi | (w & 0x3FFF));
