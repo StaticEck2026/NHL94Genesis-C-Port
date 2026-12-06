@@ -390,53 +390,65 @@ static void a_run(int cy, int cx0, int cx1, int w0, int w1)   /* (timed: obj.t_a
     a_run_(cy, cx0, cx1, w0, w1);
     if (obj_clock) obj.t_arun += obj_clock() - t0;
 }
+/* a line of a run of plane A's cells: row r (r4 = r * 4) of the n entries into the staging (stg: the
+ * six planes, then the high mask, then the low, ATS bytes apart), the line's masks a byte a cell (ahi,
+ * alo: the old ones read, the new written) and what the line needs (acc) */
+#define ATS (SWMAX + 4)
+struct aacc { uint8_t or_hi, or_lo, or_ohi, or_olo; int16_t dhi, dlo; };
+#if defined(__mc68020__)
+void arow68(uint8_t *stg, const uint16_t *ent, int n, int r4, const void *tiles, const uint8_t *rev_, uint8_t *ahi, uint8_t *alo, struct aacc *acc);
+#define arow arow68
+#else
+static void arow(uint8_t *stg, const uint16_t *ent, int n, int r4, const void *tiles, const uint8_t *rev_, uint8_t *ahi, uint8_t *alo, struct aacc *acc)
+{
+    (void)tiles; (void)rev_;
+    const int r = r4 >> 2;
+    for (int j = 0; j < n; j++) {
+        unsigned e = ent[j];
+        uint32_t v = tile_row(e, r);
+        uint8_t o = opaque(v);
+        stg[j] = (uint8_t)(v >> 24); stg[ATS + j] = (uint8_t)(v >> 16); stg[2 * ATS + j] = (uint8_t)(v >> 8); stg[3 * ATS + j] = (uint8_t)v;
+        stg[4 * ATS + j] = (e & 0x2000) ? o : 0;
+        stg[5 * ATS + j] = (e & 0x4000) ? o : 0;
+        uint8_t hi = (e & 0x8000) ? o : 0, lo = (uint8_t)(o ^ hi);
+        uint8_t ohi = ahi[j], olo = alo[j];
+        stg[6 * ATS + j] = hi; stg[7 * ATS + j] = lo;
+        acc->or_hi |= hi; acc->or_lo |= lo; acc->or_ohi |= ohi; acc->or_olo |= olo;
+        acc->dhi = (int16_t)(acc->dhi + (hi != 0) - (ohi != 0));
+        acc->dlo = (int16_t)(acc->dlo + (lo != 0) - (olo != 0));
+        ahi[j] = hi;
+        alo[j] = lo;
+    }
+}
+#endif
+
 static void a_run_(int cy, int cx0, int cx1, int w0, int w1)
 {
-    static uint8_t st[6][SWMAX + 4], sh[SWMAX + 4], sl[SWMAX + 4];   /* (the image's planes; the high and low masks, the same for every plane: at the images' byte parity) */
+    static uint8_t stg[8 * ATS];                          /* (the image's six planes, the high mask, the low: at the images' byte parity) */
     const int n = cx1 - cx0 + 1, par = cx0 & 1;
     uint16_t ent[SWMAX];
     obj.a_cells += (uint32_t)n;
     for (int cx = cx0; cx <= cx1; cx++) {
         int win = cx * 8 >= w0 && cx * 8 < w1;
-        ent[cx] = win ? disp.cell[2][cy * disp.win_w + cx] : disp.cell[0][cy * 64 + cx];
-        a_ent[cy][cx] = ent[cx];
-        a_tile_rows[ent[cx] & 0x7FF] |= 1u << cy;
+        uint16_t e = win ? disp.cell[2][cy * disp.win_w + cx] : disp.cell[0][cy * 64 + cx];
+        ent[cx - cx0] = e;
+        a_ent[cy][cx] = e;
+        a_tile_rows[e & 0x7FF] |= 1u << cy;
     }
     for (int r = 0; r < 8; r++) {
         int y = cy * 8 + r;
-        uint8_t m_any = 0, hi_any = 0, lo_any = 0, hi_new = 0, lo_new = 0;
-        int dhi = 0, dlo = 0;                             /* (the line's counts' change: written once) */
-        uint8_t *ahi = &a_hi[y][0], *alo = &a_lo[y][0];
-        uint8_t *s0 = &st[0][par], *s1 = &st[1][par], *s2 = &st[2][par], *s3 = &st[3][par], *s4 = &st[4][par], *s5 = &st[5][par];
-        uint8_t *shp = &sh[par], *slp = &sl[par];
-        for (int cx = cx0, j = 0; cx <= cx1; cx++, j++) {
-            unsigned e = ent[cx];
-            uint32_t v = tile_row(e, r);
-            uint8_t o = opaque(v);
-            s0[j] = (uint8_t)(v >> 24); s1[j] = (uint8_t)(v >> 16); s2[j] = (uint8_t)(v >> 8); s3[j] = (uint8_t)v;
-            s4[j] = (e & 0x2000) ? o : 0;
-            s5[j] = (e & 0x4000) ? o : 0;
-            uint8_t hi = (e & 0x8000) ? o : 0, lo = (uint8_t)(o ^ hi);
-            uint8_t ohi = ahi[cx], olo = alo[cx];
-            shp[j] = hi; slp[j] = lo;
-            m_any |= o;
-            hi_new |= hi; lo_new |= lo;
-            hi_any |= hi | ohi;
-            lo_any |= lo | olo;
-            dhi += (hi != 0) - (ohi != 0);
-            dlo += (lo != 0) - (olo != 0);
-            ahi[cx] = hi;
-            alo[cx] = lo;
-        }
-        a_row_hi[y] = (int16_t)(a_row_hi[y] + dhi);
-        a_row_lo[y] = (int16_t)(a_row_lo[y] + dlo);
-        if (hi_new) { if (y < a_y0[1]) a_y0[1] = y; if (y >= a_y1[1]) a_y1[1] = y + 1; }
-        if (lo_new) { if (y < a_y0[0]) a_y0[0] = y; if (y >= a_y1[0]) a_y1[0] = y + 1; }
+        struct aacc acc = { 0 };
+        arow(stg + par, ent, n, r * 4, disp.tile, rev, &a_hi[y][cx0], &a_lo[y][cx0], &acc);
+        uint8_t hi_any = acc.or_hi | acc.or_ohi, lo_any = acc.or_lo | acc.or_olo, m_any = acc.or_hi | acc.or_lo;
+        a_row_hi[y] = (int16_t)(a_row_hi[y] + acc.dhi);
+        a_row_lo[y] = (int16_t)(a_row_lo[y] + acc.dlo);
+        if (acc.or_hi) { if (y < a_y0[1]) a_y0[1] = y; if (y >= a_y1[1]) a_y1[1] = y + 1; }
+        if (acc.or_lo) { if (y < a_y0[0]) a_y0[0] = y; if (y >= a_y1[0]) a_y1[0] = y + 1; }
         for (int k = 0; k < 6; k++) {
             uint32_t o = (uint32_t)(y * 6 + k) * AW + (uint32_t)cx0;
-            if (m_any) copy_run(a_img + o, &st[k][par], n);
-            if (hi_any) copy_run(a_hi_m + o, &sh[par], n);
-            if (lo_any) copy_run(a_lo_m + o, &sl[par], n);
+            if (m_any) copy_run(a_img + o, stg + k * ATS + par, n);
+            if (hi_any) copy_run(a_hi_m + o, stg + 6 * ATS + par, n);
+            if (lo_any) copy_run(a_lo_m + o, stg + 7 * ATS + par, n);
         }
     }
 }
