@@ -30,6 +30,9 @@ static uint8_t *chip_keep;                                /* (the cache starts a
 static uint8_t *chip, *chip_end, *chip_next;
 static int8_t *patch_wave[PATCHES];                       /* fmpatch.c's tables: 1024, 512, ... 16 samples, two periods each */
 static int8_t *square, *noise, *silence;
+#define PCM_CACHE 32
+static struct { uint32_t addr, key, len; const int8_t *s; } pcm_cache[PCM_CACHE];   /* (samples taken before: the same address through the same table) */
+static int pcm_cache_next;
 
 struct fm { int on, patch, att, env, phase, voice; uint16_t a4a0; uint32_t age; uint16_t pitch_for, per; int k; };   /* (the pitch worked out for a4a0 pitch_for) */
 static struct fm fm[7];                                   /* by the command's channel number e: 0-2 and 4-6 */
@@ -51,6 +54,7 @@ int sound_start(uint8_t *c, uint32_t bytes, const uint8_t *r)
 {
     chip = c; chip_end = c + bytes; chip_next = c; (void)r;   /* (the cartridge read through rom_ptr: amiga/tools/mem_be.py's segments) */
     memset(patch_wave, 0, sizeof patch_wave);
+    memset(pcm_cache, 0, sizeof pcm_cache);
     memset(fm, 0, sizeof fm);
     memset(&psg, 0, sizeof psg);
     memset(&pcm, 0, sizeof pcm);
@@ -178,18 +182,31 @@ static void fm_envelope(struct fm *c)
 
 /* a sample from a 24-bit cartridge address through the volume table, to its end (the table gives 0)
  * -> its bytes, signed, in sample memory */
+static void cache_restart(void)
+{
+    chip_next = chip_keep;
+    memset(patch_wave, 0, sizeof patch_wave);             /* (the patches made again as they are played) */
+    memset(pcm_cache, 0, sizeof pcm_cache);
+}
 static const int8_t *pcm_take(const uint8_t *z, uint32_t addr, uint32_t *len)
 {
     const uint8_t *tab = z + ((uint32_t)z[0x83] << 8 & 0x1F00);
+    uint32_t key = 0;
+    for (int i = 0; i < 256; i++) key = (key << 5 | key >> 27) ^ tab[i];
+    for (int i = 0; i < PCM_CACHE; i++)
+        if (pcm_cache[i].s && pcm_cache[i].addr == addr && pcm_cache[i].key == key) { *len = pcm_cache[i].len; return pcm_cache[i].s; }
     uint32_t n = 0;
     while (addr + n < 0x100000u && n < 0x1FFF0u && tab[rom_ptr(addr + n)[0]]) n++;
     n &= ~1u;
     if (n < 2) { *len = 4; return silence; }
     int8_t *s = alloc(n);
-    if (!s) { chip_next = chip_keep; memset(patch_wave, 0, sizeof patch_wave); s = alloc(n); }   /* (the patches made again as they are played) */   /* (full: the cache starts again) */
+    if (!s) { cache_restart(); s = alloc(n); }            /* (full: the cache starts again) */
     if (!s) { *len = 4; return silence; }
     for (uint32_t i = 0; i < n; i++) s[i] = (int8_t)(tab[rom_ptr(addr + i)[0]] - 128);
     *len = n;
+    pcm_cache[pcm_cache_next].addr = addr; pcm_cache[pcm_cache_next].key = key;
+    pcm_cache[pcm_cache_next].len = n; pcm_cache[pcm_cache_next].s = s;
+    pcm_cache_next = (pcm_cache_next + 1) % PCM_CACHE;
     return s;
 }
 
