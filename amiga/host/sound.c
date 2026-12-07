@@ -90,9 +90,11 @@ static const uint8_t *patch_bytes(int idx)              /* (fm_instrument_patche
 
 void sound_waves(const int8_t *w) { (void)w; }          /* (the asset pack's short waveforms: no longer used) */
 
+static void cache_restart(void);
 static int8_t *store(int idx, const int8_t *tables)
 {
     int8_t *w = alloc(FM_TABLES_BYTES);
+    if (!w) { cache_restart(); w = alloc(FM_TABLES_BYTES); }   /* (full: the cache starts again, or every key on of the patch made it again) */
     if (!w) return 0;
     memcpy(w, tables, FM_TABLES_BYTES);
     patch_wave[idx] = w;
