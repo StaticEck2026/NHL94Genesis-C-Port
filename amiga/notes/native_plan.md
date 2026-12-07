@@ -78,3 +78,18 @@ through hal_core's chip model. Next (N1b): the Amiga's own version of every oper
 display (disp_*), and the model's command latch, DMA registers, auto-increment and FIFO history removed. The
 VRAM/VSRAM image the display needs stays (as the display's own data, not a chip's); halcheck's VDP hash
 then changes meaning (allowed: work RAM stays exact).
+
+## N2 progress (2026-12-07)
+
+Paced records_game (12000 passes, emulated A1200, Fast RAM): dev15 97.2%, dev17 97.1%, dev18 97.5%,
+dev19 97.2%, dev20 97.3% (runs differ by about 0.4%). Match pictures 3228 (dev15) -> 3293 (dev20).
+- PCM samples kept (32, by address and volume table); an FM patch's store starts the cache again when
+  sample memory is full.
+- A cell table's planar rows left stale and out of disp_unstale_used's search while no cell names them
+  (dev19: the match's drawing 3% fewer raster lines); disp_byte reads vraw.
+- Where the time is lost now (a model from the .drw: logic and drawing lines a pass): about 60 vblanks
+  in the front end, 150-180 in the match. The match is the next target, not the menus.
+- The profiler samples on 30 fixed raster lines: work that runs at the same point of every frame can be
+  over- or under-counted. cell_word shows 8% though halcheck counts about 23 calls a pass.
+- fm_render_tables is still 2.4%: the patches rendered at their first key on (soft-float). Candidate:
+  render them ahead into the private asset pack.
