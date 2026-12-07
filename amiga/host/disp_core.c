@@ -49,6 +49,7 @@ static void layout(void)
         for (uint32_t o = 0; o < n[t] + 63; o += 64) d->special[((at[t] + o) & 0xFFFF) >> 6] |= kind[t];
 }
 
+static unsigned scan_lo, scan_hi;                        /* (below: the stale tiles a cell may name) */
 /* a cell map taken again from what was sent to its table's addresses, and the tiles' use counts */
 static void recount(void)
 {
@@ -60,6 +61,7 @@ static void recount(void)
             disp.uses[disp.cell[k][i] & 0x7FF]++;
             if (k == 1) disp.uses_b[disp.cell[k][i] & 0x7FF]++; else disp.uses_a[disp.cell[k][i] & 0x7FF]++;
         }
+    if (disp_any_stale) { scan_lo = disp_stale_lo; scan_hi = disp_stale_hi; }   /* (the cells all taken again: any stale tile may be named) */
 }
 static void reseed(int k)
 {
@@ -79,8 +81,29 @@ uint32_t disp_tile_src(unsigned t) { return vsrc[t & 0x7FF]; }
  * pass and nothing reads as tiles (I-9). A stale tile is made again from vraw before anything reads or
  * changes it: a write to it, a VRAM read, a cell that names it (uses), a sprite whose tiles take it in */
 static uint8_t tstale[DISP_TILES / 8];
-int disp_any_stale;
+int disp_any_stale;                                       /* (stale_n != 0) */
+static unsigned stale_n;
 unsigned disp_stale_lo = DISP_TILES, disp_stale_hi;       /* the stale tiles lie in [lo, hi] (a sprite's tiles outside it: nothing to do) */
+/* N2: the stale tiles a cell may name lie in [scan_lo, scan_hi], which disp_unstale_used searches and
+ * then empties; a tile made stale while no cell names it stays out of it (a cell table's own memory,
+ * written every pass in the menus) until a cell comes to name it (uses_up, recount) */
+static unsigned scan_lo = DISP_TILES, scan_hi;
+static inline int is_stale(unsigned t) { return tstale[t >> 3] >> (t & 7) & 1; }
+static inline void scan_add(unsigned t) { if (t < scan_lo) scan_lo = t; if (t > scan_hi) scan_hi = t; }
+static inline void mark_stale(unsigned t)
+{
+    if (!is_stale(t)) { tstale[t >> 3] |= (uint8_t)(1 << (t & 7)); stale_n++; disp_any_stale = 1; }
+    if (t < disp_stale_lo) disp_stale_lo = t;
+    if (t > disp_stale_hi) disp_stale_hi = t;
+    if (disp.uses[t]) scan_add(t);
+}
+static inline void clear_stale(unsigned t)
+{
+    if (!is_stale(t)) return;
+    tstale[t >> 3] &= (uint8_t)~(1 << (t & 7));
+    if (!--stale_n) { disp_any_stale = 0; disp_stale_lo = DISP_TILES; disp_stale_hi = 0; }
+}
+static inline void uses_up(unsigned t) { if (disp_any_stale && is_stale(t)) scan_add(t); }   /* (a cell now names tile t) */
 static void refresh_tile(unsigned t)
 {
     const uint8_t *p = &vraw[t << 5];
@@ -91,21 +114,19 @@ static void refresh_tile(unsigned t)
         if (row[r] != v) { row[r] = v; changed = 1; }
     }
     if (changed) { disp.tile_dirty[t >> 3] |= (uint8_t)(1 << (t & 7)); disp.tile_dirty_b[t >> 3] |= (uint8_t)(1 << (t & 7)); disp.any_tile_dirty_b = 1; disp.tile_dirty_s[t >> 3] |= (uint8_t)(1 << (t & 7)); disp.any_tile_dirty_s = 1; disp.any_tile_dirty = 1; }
-    tstale[t >> 3] &= (uint8_t)~(1 << (t & 7));
+    clear_stale(t);
 }
-static inline void unstale(unsigned t) { if (disp_any_stale && (tstale[t >> 3] >> (t & 7) & 1)) refresh_tile(t); }
+static inline void unstale(unsigned t) { if (disp_any_stale && is_stale(t)) refresh_tile(t); }
 void disp_unstale_range_slow(unsigned t0, unsigned n)     /* (a sprite's tiles: t0 on, n of them, round 2048) */
 {
     for (unsigned i = 0; i < n; i++) unstale((t0 + i) & (DISP_TILES - 1));
 }
 void disp_unstale_used(void)                              /* the stale tiles a cell names */
 {
-    if (!disp_any_stale) return;
-    int left = 0;
-    for (unsigned t = disp_stale_lo; t <= disp_stale_hi && t < DISP_TILES; t++)
-        if (tstale[t >> 3] >> (t & 7) & 1) { if (disp.uses[t]) refresh_tile(t); else left = 1; }
-    disp_any_stale = left;
-    if (!left) { disp_stale_lo = DISP_TILES; disp_stale_hi = 0; }
+    if (!disp_any_stale) { scan_lo = DISP_TILES; scan_hi = 0; return; }
+    for (unsigned t = scan_lo; t <= scan_hi && t < DISP_TILES; t++)
+        if (is_stale(t) && disp.uses[t]) refresh_tile(t);
+    scan_lo = DISP_TILES; scan_hi = 0;                    /* (those left are named by no cell: uses_up adds one again) */
 }
 
 void disp_reset(void)
@@ -115,7 +136,9 @@ void disp_reset(void)
     memset(vsrc, 0, sizeof vsrc);
     memset(tstale, 0, sizeof tstale);
     disp_any_stale = 0;
+    stale_n = 0;
     disp_stale_lo = DISP_TILES; disp_stale_hi = 0;
+    scan_lo = DISP_TILES; scan_hi = 0;
     if (!c2p[255]) c2p_make();
     layout();
     recount();
@@ -155,17 +178,7 @@ void disp_vsram(int i, uint16_t v)
     disp.why[24]++;
 }
 
-uint8_t disp_byte(uint16_t a)
-{
-    unstale(a >> 5);
-    uint32_t row = disp.tile[a >> 5][(a >> 2) & 7];
-    int x = (a & 3) * 2, b = 0;
-    for (int k = 0; k < 4; k++) {
-        int p = (int)(row >> (24 - 8 * k)) & 0xFF;
-        b |= ((p >> (7 - x)) & 1) << (4 + k) | ((p >> (6 - x)) & 1) << k;
-    }
-    return (uint8_t)b;
-}
+uint8_t disp_byte(uint16_t a) { return vraw[a]; }         /* (vraw holds every byte written: the planar rows are made from it) */
 uint16_t disp_word(uint16_t a) { return (uint16_t)(disp_byte(a) << 8 | disp_byte((uint16_t)(a + 1))); }
 
 /* a byte arrives: into its tile, into the sprite list when it is one of an entry's first four, and
@@ -201,6 +214,7 @@ static void put(uint16_t a, uint8_t b)
         if (k == 1) d->uses_b[*c & 0x7FF]--; else d->uses_a[*c & 0x7FF]--;
         *c = (a & 1) ? (uint16_t)((*c & 0xFF00) | b) : (uint16_t)((*c & 0x00FF) | b << 8);
         d->uses[*c & 0x7FF]++;
+        uses_up(*c & 0x7FF);
         if (k == 1) d->uses_b[*c & 0x7FF]++; else d->uses_a[*c & 0x7FF]++;
         d->cell_dirty[k][o >> 4] |= (uint8_t)(1 << ((o >> 1) & 7));
         d->any_cell_dirty = 1;
@@ -241,11 +255,7 @@ static void sprite_word(uint16_t a, uint16_t w)
         d->spr[off] = hi; d->spr[off + 1] = lo; d->sprites_dirty = 1;
         vraw[a] = hi; vraw[(uint16_t)(a + 1)] = lo;       /* (its tile made again only if something reads it as one) */
         vsrc[a >> 5] = 0;
-        unsigned t = (unsigned)(a >> 5);
-        tstale[t >> 3] |= (uint8_t)(1 << (t & 7));
-        disp_any_stale = 1;
-        if (t < disp_stale_lo) disp_stale_lo = t;
-        if (t > disp_stale_hi) disp_stale_hi = t;
+        mark_stale((unsigned)(a >> 5));
         return;
     }
     tile_word(a, w);
@@ -253,20 +263,17 @@ static void sprite_word(uint16_t a, uint16_t w)
 
 /* a word in a block with cell tables only (no sprite or scroll table): the tile cache, and the cell
  * of each table that holds it */
+/* N2: the bytes' planar rows (the table's memory read as tiles, which the game does not do) are left
+ * stale, made from vraw only if something reads them as a tile; out of disp_unstale_used's search
+ * while no cell names the tile (mark_stale) */
 static void cell_word(uint16_t a, uint16_t w)
 {
     struct disp *d = &disp;
-    unstale(a >> 5);
-    uint32_t *row = &d->tile[a >> 5][(a >> 2) & 7];
-    int x = (a & 2) * 2;
-    uint32_t now = (*row & ~(0xF0F0F0F0u >> x)) | ((c2p[w >> 8] | c2p[w & 0xFF] >> 2) >> x);
-    if (now == *row) return;
-    *row = now;
+    if (vraw[a] == (uint8_t)(w >> 8) && vraw[(uint16_t)(a + 1)] == (uint8_t)w) return;   /* (the same word: nothing changes) */
     vraw[a] = (uint8_t)(w >> 8);
     vraw[(uint16_t)(a + 1)] = (uint8_t)w;
     vsrc[a >> 5] = 0;
-    d->tile_dirty[a >> 8] |= (uint8_t)(1 << ((a >> 5) & 7)); d->tile_dirty_b[a >> 8] |= (uint8_t)(1 << ((a >> 5) & 7)); d->any_tile_dirty_b = 1; d->tile_dirty_s[a >> 8] |= (uint8_t)(1 << ((a >> 5) & 7)); d->any_tile_dirty_s = 1;
-    d->any_tile_dirty = 1;
+    mark_stale((unsigned)(a >> 5));
     int table = 0;
     for (int k = 0; k < 3; k++) {
         uint32_t o = (uint16_t)(a - d->base[k]);
@@ -276,6 +283,7 @@ static void cell_word(uint16_t a, uint16_t w)
         if (k == 1) d->uses_b[*c & 0x7FF]--; else d->uses_a[*c & 0x7FF]--;
         *c = w;
         d->uses[w & 0x7FF]++;
+        uses_up(w & 0x7FF);
         if (k == 1) d->uses_b[w & 0x7FF]++; else d->uses_a[w & 0x7FF]++;
         d->cell_dirty[k][o >> 4] |= (uint8_t)(1 << ((o >> 1) & 7));
         d->any_cell_dirty = 1;
@@ -410,11 +418,7 @@ static int sat_block(uint16_t a, const uint8_t *src, uint32_t words)
             uint16_t va = (uint16_t)(d->sprites + o);
             memcpy(&vraw[va], src, 8);                    /* (a tile is 32 bytes: an entry is in one) */
             vsrc[va >> 5] = 0;
-            unsigned t = va >> 5;
-            tstale[t >> 3] |= (uint8_t)(1 << (t & 7));
-            disp_any_stale = 1;
-            if (t < disp_stale_lo) disp_stale_lo = t;
-            if (t > disp_stale_hi) disp_stale_hi = t;
+            mark_stale(va >> 5);
         }
     }
     return 1;
@@ -428,7 +432,7 @@ void disp_vram_block(uint16_t a, const uint8_t *src, uint32_t words, uint32_t fr
         while (words >= 16 && !disp.special[a >> 6] && from + 32 <= cart_size) {   /* (whole tiles, in tiles-only VRAM) */
             const uint32_t *pl = tile_planar(from, src);
             if (!pl) break;
-            tstale[a >> 8] &= (uint8_t)~(1 << ((a >> 5) & 7));   /* (the whole tile written: not stale) */
+            clear_stale((unsigned)(a >> 5));                  /* (the whole tile written: not stale) */
             uint32_t *row = disp.tile[a >> 5];
             if (memcmp(row, pl, 32)) {
                 memcpy(row, pl, 32);
