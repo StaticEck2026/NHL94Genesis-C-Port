@@ -1124,6 +1124,13 @@ static int rink_layout_waits(void)
     const uint32_t win_regs = (1u << 17) | (1u << 18);
     return !active || (disp.layout_dirty && (disp.layout_regs & ~win_regs));
 }
+static inline int pop32(uint32_t v)                       /* bits set, by nibble pairs */
+{
+    v = v - ((v >> 1) & 0x55555555u);
+    v = (v & 0x33333333u) + ((v >> 2) & 0x33333333u);
+    v = (v + (v >> 4)) & 0x0F0F0F0Fu;
+    return (int)((v + (v >> 8) + (v >> 16) + (v >> 24)) & 0x3F);
+}
 int obj_pending(void)
 {
     if (rink_layout_waits() && !(pre.ready && pre_same())) return 0x7FFF;   /* (a rebuild comes: made ahead over passes not drawn, the last picture staying up; once made, what changed since is counted as for any pass) */
@@ -1134,7 +1141,7 @@ int obj_pending(void)
     int n = 0;
     for (int j = 0, r0 = ((disp.vs[1] & 255) >> 3) - 1; j < SH / 8 + 3; j++) {
         uint64_t m = rk_stale[(r0 + j) & 31] & vis;
-        n += __builtin_popcount((uint32_t)m) + __builtin_popcount((uint32_t)(m >> 32));
+        if (m) n += pop32((uint32_t)m) + pop32((uint32_t)(m >> 32));   /* (the 68020 has no bit count: libgcc's loop was 2% of the menus) */
     }
     obj.pend_rink = (uint32_t)n;
     /* and plane A's cells whose entry is not the one drawn (written by the game, or the window moved) */

@@ -253,20 +253,21 @@ static void sprite_word(uint16_t a, uint16_t w)
 
 /* a word in a block with cell tables only (no sprite or scroll table): the tile cache, and the cell
  * of each table that holds it */
+/* a word of a cell table: the cell's own change now; the bytes' planar rows (the table's memory read as
+ * tiles, which the game does not do) left stale, made again from vraw only if something reads them as a
+ * tile (N2: a menu's cells cost no planar conversion) */
 static void cell_word(uint16_t a, uint16_t w)
 {
     struct disp *d = &disp;
-    unstale(a >> 5);
-    uint32_t *row = &d->tile[a >> 5][(a >> 2) & 7];
-    int x = (a & 2) * 2;
-    uint32_t now = (*row & ~(0xF0F0F0F0u >> x)) | ((c2p[w >> 8] | c2p[w & 0xFF] >> 2) >> x);
-    if (now == *row) return;
-    *row = now;
+    if (vraw[a] == (uint8_t)(w >> 8) && vraw[(uint16_t)(a + 1)] == (uint8_t)w) return;   /* (the same word: nothing changes) */
     vraw[a] = (uint8_t)(w >> 8);
     vraw[(uint16_t)(a + 1)] = (uint8_t)w;
     vsrc[a >> 5] = 0;
-    d->tile_dirty[a >> 8] |= (uint8_t)(1 << ((a >> 5) & 7)); d->tile_dirty_b[a >> 8] |= (uint8_t)(1 << ((a >> 5) & 7)); d->any_tile_dirty_b = 1; d->tile_dirty_s[a >> 8] |= (uint8_t)(1 << ((a >> 5) & 7)); d->any_tile_dirty_s = 1;
-    d->any_tile_dirty = 1;
+    unsigned t = (unsigned)(a >> 5);
+    tstale[t >> 3] |= (uint8_t)(1 << (t & 7));
+    disp_any_stale = 1;
+    if (t < disp_stale_lo) disp_stale_lo = t;
+    if (t > disp_stale_hi) disp_stale_hi = t;
     int table = 0;
     for (int k = 0; k < 3; k++) {
         uint32_t o = (uint16_t)(a - d->base[k]);

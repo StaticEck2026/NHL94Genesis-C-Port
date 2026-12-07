@@ -150,10 +150,26 @@ void vid_copy(uint16_t words, uint16_t dst, uint16_t src)
     reg_put(15, 2);
 }
 
-/* words to VRAM from a, a step of the auto-increment each (2 nearly always) */
+/* words to VRAM from a, a step of the auto-increment each (2 nearly always): a run at an even address
+ * with a step of 2 goes to the display as one block (its bytes as stored: high first) */
+static uint8_t run_bytes[2 * 256];
 static uint16_t put_words(uint16_t a, const uint16_t *w, uint32_t n, int same)
 {
     uint16_t inc = core.inc;
+    if (inc == 2 && !(a & 1)) {
+        while (n) {
+            uint32_t m = n > 256 ? 256 : n;
+            if (m > (0x10000u - a) / 2) m = (0x10000u - a) / 2;   /* (VRAM wraps) */
+            if (!m) m = 1;
+            for (uint32_t k = 0; k < m; k++) { uint16_t v = same ? w[0] : w[k]; run_bytes[2 * k] = (uint8_t)(v >> 8); run_bytes[2 * k + 1] = (uint8_t)v; }
+            if (m == 1) plat_vram_word(a, same ? w[0] : w[0]);
+            else plat_vram_block(a, run_bytes, m, ~0u);
+            if (!same) w += m;
+            a = (uint16_t)(a + 2 * m);
+            n -= m;
+        }
+        return a;
+    }
     for (uint32_t k = 0; k < n; k++, a = (uint16_t)(a + inc)) vram_word(a, same ? w[0] : w[k]);
     return a;
 }
@@ -177,7 +193,8 @@ void vid_clear_vram(void)
 {
     TRACE_CALLER();
     reg_put(15, 2);
-    for (uint32_t a = 0; a < 0x10000; a += 4) plat_vram_long((uint16_t)a, 0);
+    static const uint8_t zero[2048];
+    for (uint32_t a = 0; a < 0x10000; a += sizeof zero) plat_vram_block((uint16_t)a, zero, sizeof zero / 2, ~0u);   /* (as blocks: the display skips what is 0 already) */
 }
 
 void vid_palette_set(int i, uint16_t colour) { i &= 0x3F; core.cram[i] = colour & 0x0EEE; plat_cram(i, core.cram[i]); }
